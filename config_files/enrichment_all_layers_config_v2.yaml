@@ -63,7 +63,7 @@ column_conditions_for_gsea:
 
   InhibitorySubtype:
     # scored in its own GES run; uncomment and set the run date once it has finished
-    ges_results_folder: "results/ges_score_results/ges_score_for_all_layers_inhibitory_subtype_v2_YYYYMMDD"
+    ges_results_folder: "results/ges_score_results/ges_score_for_all_layers_inhibitory_subtype_v2_20261104"
     conditions:
       - "MGE"
       - "MGE_thalamic"
@@ -74,7 +74,7 @@ column_conditions_for_gsea:
   
   MidbrainLineage:
     # scored in its own GES run; uncomment and set the run date once it has finished
-    ges_results_folder: "results/ges_score_results/ges_score_for_all_layers_midbrain_lineage_v2_YYYYMMDD"
+    ges_results_folder: "results/ges_score_results/ges_score_for_all_layers_midbrain_lineage_v2_20261104"
     conditions:
       - "Dopaminergic_posteriorFP"
       - "Subthalamic_anteriorFP"
