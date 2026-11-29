@@ -8,7 +8,7 @@ grouped under their column (column_condition_title) along the bottom.
 Each cell is a square coloured by NES (blue = negative, red = positive); its
 size and marks give the significance, from the BH-corrected FDR q
 (FDR_qval_BH) of the batch summary:
-  black border             |NES| > --nes-cutoff and q < 0.01
+  black border             NES > --nes-cutoff (positive only) and q < 0.01
   ** / *                   q < 0.01 / q < 0.05
   large                    q < --trend-q (default 0.25, the usual GSEA
                            exploratory cutoff)
@@ -124,7 +124,7 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                 if pd.isna(nes):
                     continue
                 sig_q = pd.notna(q) and q < 0.05
-                strong = pd.notna(q) and q < 0.01 and abs(nes) > nes_cutoff
+                strong = pd.notna(q) and q < 0.01 and nes > nes_cutoff
                 big = pd.notna(q) and q < trend_q
                 side = BIG if big else SMALL
                 off = (1 - side) / 2
@@ -148,7 +148,7 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
     ax.add_patch(Rectangle((lx, 0.0), 3, 0.45, fill=False, ec="#9a9a9a", lw=0.6, clip_on=False))
     for v, t in ((-vmax, f"{-vmax:g}"), (0, "0"), (vmax, f"{vmax:g}")):
         ax.text(lx + 1.5 + 1.5 * v / vmax, 0.55, t, ha="center", va="top", fontsize=8)
-    legend = [(f"|NES| > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, ""),
+    legend = [(f"NES > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, "**"),
               ("FDR < 0.01", BIG, "#9a9a9a", 0.6, "**"),
               ("FDR < 0.05", BIG, "#9a9a9a", 0.6, "*"),
               (f"FDR < {trend_q:g}", BIG, "#9a9a9a", 0.6, ""),
@@ -227,7 +227,8 @@ def main():
     ap.add_argument("--columns", nargs="+", default=None,
                     help="Only these column_condition_title values, in this order.")
     ap.add_argument("--nes-cutoff", type=float, default=1.5,
-                    help="|NES| for the black border (with FDR q < 0.01). Default 1.5.")
+                    help="NES above which (positive only, with FDR q < 0.01) the square gets a black border. "
+                         "Default 1.5.")
     ap.add_argument("--trend-q", type=float, default=0.25,
                     help="FDR q below which the square is large (no star). Default 0.25.")
     ap.add_argument("--vmax", type=float, default=3.0,
