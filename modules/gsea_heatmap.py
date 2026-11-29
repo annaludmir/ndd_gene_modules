@@ -8,12 +8,13 @@ grouped under their column (column_condition_title) along the bottom.
 Each cell is a square coloured by NES (blue = negative, red = positive); its
 size and marks give the significance, from the BH-corrected FDR q
 (FDR_qval_BH) of the batch summary:
-  large, black border, *   |NES| > --nes-cutoff and q < 0.05
-  large, *                 q < 0.05
+  black border             |NES| > --nes-cutoff and q < 0.01
+  ** / *                   q < 0.01 / q < 0.05
   large                    q < --trend-q (default 0.25, the usual GSEA
                            exploratory cutoff)
   small                    q >= --trend-q
   empty                    gene list not tested in that condition
+Colour scale: NES -3 .. 3 by default (--vmax), values beyond it at the end colour.
 
 Inputs:
   --batch-summaries  batch summary CSVs. If the same gene list x column x
@@ -123,7 +124,7 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                 if pd.isna(nes):
                     continue
                 sig_q = pd.notna(q) and q < 0.05
-                strong = sig_q and abs(nes) > nes_cutoff
+                strong = pd.notna(q) and q < 0.01 and abs(nes) > nes_cutoff
                 big = pd.notna(q) and q < trend_q
                 side = BIG if big else SMALL
                 off = (1 - side) / 2
@@ -131,8 +132,10 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                                        fc=CMAP(norm(np.clip(nes, -vmax, vmax))),
                                        ec="black" if strong else "#9a9a9a",
                                        lw=1.6 if strong else 0.6))
-                if sig_q:
-                    ax.text(cx + 0.5, r + 0.62, "*", ha="center", va="center", fontsize=11)
+                star = "**" if q < 0.01 else "*" if sig_q else ""
+                if star:
+                    ax.text(cx + 0.5, r + 0.62, star, ha="center", va="center",
+                            fontsize=11 if star == "*" else 9)
 
     # legend to the right of the heatmap, in data units (1 = one cell)
     lx = width + 1.0
@@ -145,10 +148,11 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
     ax.add_patch(Rectangle((lx, 0.0), 3, 0.45, fill=False, ec="#9a9a9a", lw=0.6, clip_on=False))
     for v, t in ((-vmax, f"{-vmax:g}"), (0, "0"), (vmax, f"{vmax:g}")):
         ax.text(lx + 1.5 + 1.5 * v / vmax, 0.55, t, ha="center", va="top", fontsize=8)
-    legend = [(f"|NES| > {nes_cutoff:g} & FDR < 0.05", BIG, "black", 1.6, True),
-              ("FDR < 0.05", BIG, "#9a9a9a", 0.6, True),
-              (f"FDR < {trend_q:g}", BIG, "#9a9a9a", 0.6, False),
-              (f"FDR \u2265 {trend_q:g}", SMALL, "#9a9a9a", 0.6, False)]
+    legend = [(f"|NES| > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, ""),
+              ("FDR < 0.01", BIG, "#9a9a9a", 0.6, "**"),
+              ("FDR < 0.05", BIG, "#9a9a9a", 0.6, "*"),
+              (f"FDR < {trend_q:g}", BIG, "#9a9a9a", 0.6, ""),
+              (f"FDR \u2265 {trend_q:g}", SMALL, "#9a9a9a", 0.6, "")]
     for k, (txt, side, ec, lw, star) in enumerate(legend):
         y = 1.6 + k * 1.1
         off = (1 - side) / 2
@@ -156,7 +160,8 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
         ax.add_patch(Rectangle((lx + off, y + off), side, side, fc="#c8c8c8", ec=ec, lw=lw,
                                clip_on=False))
         if star:
-            ax.text(lx + 0.5, y + 0.62, "*", ha="center", va="center", fontsize=11)
+            ax.text(lx + 0.5, y + 0.62, star, ha="center", va="center",
+                    fontsize=11 if star == "*" else 9)
         ax.text(lx + 1.3, y + 0.5, txt, va="center", fontsize=8.5)
 
     ax.set_xlim(-0.1, width + 0.1)
@@ -222,11 +227,12 @@ def main():
     ap.add_argument("--columns", nargs="+", default=None,
                     help="Only these column_condition_title values, in this order.")
     ap.add_argument("--nes-cutoff", type=float, default=1.5,
-                    help="|NES| for the black border (with FDR q < 0.05). Default 1.5.")
+                    help="|NES| for the black border (with FDR q < 0.01). Default 1.5.")
     ap.add_argument("--trend-q", type=float, default=0.25,
                     help="FDR q below which the square is large (no star). Default 0.25.")
-    ap.add_argument("--vmax", type=float, default=None,
-                    help="Colour scale limit (symmetric). Default: max |NES|, rounded up.")
+    ap.add_argument("--vmax", type=float, default=3.0,
+                    help="Colour scale limit (symmetric): NES -vmax .. vmax. Default 3; "
+                         "0 = max |NES|, rounded up.")
     ap.add_argument("--no-n", action="store_true", help="Do not add (n=genes) to row labels.")
     ap.add_argument("--title", default=None)
     ap.add_argument("--output", required=True, help="Output PNG (a PDF is saved next to it).")
