@@ -20,12 +20,13 @@ cd /miridan-data/annaludmir/ndd_gene_modules
 
 # Gene lists in bar / legend order; =Legend label
 GENE_LISTS=(
-  "ASD_HC"
   "autism_strong=ASD_SFARI_1"
   "ASD_SFARI_2"
   "ASD_SFARI_3"
   "ASD_SFARI_syndromic"
 )
+# One colour per gene list, same order: SFARI 1 -> 3 dark to light red, syndromic blue
+COLORS=("#8b2a2e" "#cf6262" "#e9a7a7" "#4a72a8")
 DIR=results/enrichment_results
 OUT=results/additional_analyses/gsea_nes_barplot
 
@@ -37,8 +38,8 @@ plot() {   # plot <output.png> <summary=Label> ...
       --gene-lists "${GENE_LISTS[@]}" \
       --column CellClass \
       --conditions Neuron Neuroblast \
+      --colors "${COLORS[@]}" \
       --output "$out"
-      # --colors "#8b2a2e" "#b23b3b" "#cf6262" "#e9a7a7" "#4a72a8"   # one per gene list
 }
 
 rc=0
