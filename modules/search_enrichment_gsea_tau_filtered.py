@@ -39,7 +39,7 @@ def _fmt_pvals(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 from search_enrichment_gsea import plot_enhanced_gsea
-from create_figs_ges_for_presentation import DEFAULT_PERMUTATION_NUM, format_q
+from create_figs_ges_for_presentation import DEFAULT_PERMUTATION_NUM, bh_within_column, format_q
 from enrichment_columns import column_conditions as _conditions_of, column_ges_folder
 
 
@@ -355,13 +355,10 @@ def run_gsea_tau_filtered(
 
     final_summary = pd.DataFrame(summary_rows)
 
-    # BH FDR on the nominal p-values (gseapy's NOM p-val) of all the tests
-    # of this run (every column x condition). gseapy's own "FDR q-val" is
-    # already a per-test FDR, so it is not used (kept only for reference):
-    # BH over it would correct twice.
-    _, pvals_corr = smm.multipletests(
-        final_summary["NOM p-val"].astype(float), method="fdr_bh"
-    )[:2]
+    # BH FDR on the nominal p-values, within each column (e.g. the Region
+    # conditions are corrected among themselves), so adding columns to the
+    # config does not change a column's q-values. See bh_within_column.
+    pvals_corr = bh_within_column(final_summary)
     final_summary["FDR q-val (BH corrected)"] = pvals_corr
     # Text version for reading: q == 0 is reported as < 1/permutation_num.
     final_summary["FDR q-val (BH corrected) reported"] = [

@@ -28,6 +28,26 @@ def format_q(q, permutation_num: int = DEFAULT_PERMUTATION_NUM) -> str:
     return f"{q:.2e}"
 
 
+def bh_within_column(summary: pd.DataFrame, p_col: str = "NOM p-val",
+                     group_col: str = "column") -> np.ndarray:
+    """BH FDR of a GSEA run's nominal p-values, corrected separately within each
+    column of the config (e.g. Region: its conditions only), so a column's
+    q-values do not change when other columns are added to the config.
+    NaN p-values stay NaN and are not counted as tests.
+
+    gseapy's own "FDR q-val" is not used: each prerank call tests one gene set,
+    and with a single set gseapy's FDR q-val equals the nominal p."""
+    from statsmodels.stats.multitest import multipletests
+    p = pd.to_numeric(summary[p_col], errors="coerce")
+    q = pd.Series(np.nan, index=summary.index, dtype=float)
+    for _, idx in summary.groupby(group_col, sort=False).groups.items():
+        pi = p.loc[idx]
+        ok = pi.notna()
+        if ok.any():
+            q.loc[pi.index[ok]] = multipletests(pi[ok].astype(float), method="fdr_bh")[1]
+    return q.to_numpy()
+
+
 def q_label(q, permutation_num: int = DEFAULT_PERMUTATION_NUM, name: str = "q") -> str:
     """format_q as a label: "q=1.23e-02", or "q<1.00e-03" for a zero q."""
     s = format_q(q, permutation_num)
