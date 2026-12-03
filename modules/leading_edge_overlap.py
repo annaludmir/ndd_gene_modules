@@ -282,9 +282,10 @@ def case_figure(gl, summary, a, b, cond_a, cond_b, rank_a, rank_b, with_es, path
         fig = plt.figure(figsize=(17, 6))
         gs = fig.add_gridspec(2, 3, height_ratios=[3, 1], width_ratios=[1, 1, 0.8],
                               hspace=0.08, wspace=0.25)
+        es_axes = []
         for k, (cond, rank, own, key) in enumerate(((cond_a, rank_a, a_only, "A"),
                                                     (cond_b, rank_b, b_only, "B"))):
-            title = f"{'AB'[k]}. Ranked within {cond} ({gl}, {summary})"
+            title = f"{'AB'[k]}. Ranked within {cond}\n({gl}, {summary})"
             if cond in stats:
                 nes, fdr, sig = stats[cond]
                 title += (f"\n{'SIGNIFICANT' if sig else 'not significant'} in {cond}: "
@@ -296,6 +297,11 @@ def case_figure(gl, summary, a, b, cond_a, cond_b, rank_a, rank_b, with_es, path
                      score=score, n_perm=n_perm)
             if cond in stats and stats[cond][2]:
                 ax_es.title.set_color("#b2182b")
+            es_axes.append(ax_es)
+        # same y range in both panels (the wider of the two), so they can be compared
+        lows, highs = zip(*(ax.get_ylim() for ax in es_axes))
+        for ax in es_axes:
+            ax.set_ylim(min(lows), max(highs))
         venn(fig.add_subplot(gs[:, 2]), a, b, cond_a, cond_b,
              f"Leading-edge overlap: {cond_a} vs {cond_b}\n({gl}, {summary})")
         sig_in = [c for c in (cond_a, cond_b) if c in stats and stats[c][2]]
