@@ -32,6 +32,11 @@ Usage:
   python modules/atac_seq_analysis.py config_files/atac_seq_config.yaml
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime

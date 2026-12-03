@@ -30,6 +30,11 @@ Usage
              (dataset_name, ndd_gene_modules_folder_root, output_folder, datasets).
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime

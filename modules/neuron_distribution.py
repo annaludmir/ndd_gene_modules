@@ -66,6 +66,11 @@ Usage:
     --h5ad data/human_dev_without_week_5_cc_annotated_neuron_type.h5ad --label human_dev
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 from pathlib import Path
 

@@ -45,6 +45,11 @@ Usage:
     --conditions Neuron Neuroblast --label asd_syndromic
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import sys
 from pathlib import Path

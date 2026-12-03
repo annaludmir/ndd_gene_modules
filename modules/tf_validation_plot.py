@@ -73,6 +73,11 @@ Usage:
     --motif-hits-csv results/atac_analysis/<run>/3_motif_target_validation/motif_target_pair_scores.csv
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import json
 from pathlib import Path
@@ -463,10 +468,8 @@ def plot_validation_network_connected(
     _add_legends(fig, groups, line_specs, has_unvalidated, legend_title,
                  "_motif_hit" in plot_df.columns, "_literature" in plot_df.columns)
     fig.savefig(fig_path, dpi=150, bbox_inches="tight")
-    svg_path = fig_path.with_suffix(".svg")
-    fig.savefig(svg_path, bbox_inches="tight")
     plt.close(fig)
-    print(f"  Saved: {fig_path.name} (+ {svg_path.name})")
+    print(f"  Saved: {fig_path.name} (+ {fig_path.with_suffix('.svg').name})")
 
 
 def plot_validation_network_hub_spoke(
@@ -545,10 +548,8 @@ def plot_validation_network_hub_spoke(
     _add_legends(fig, groups, line_specs, has_unvalidated, legend_title,
                  "_motif_hit" in plot_df.columns, "_literature" in plot_df.columns)
     fig.savefig(fig_path, dpi=150, bbox_inches="tight")
-    svg_path = fig_path.with_suffix(".svg")
-    fig.savefig(svg_path, bbox_inches="tight")
     plt.close(fig)
-    print(f"  Saved: {fig_path.name} (+ {svg_path.name})")
+    print(f"  Saved: {fig_path.name} (+ {fig_path.with_suffix('.svg').name})")
 
 
 PLOT_STYLES = {

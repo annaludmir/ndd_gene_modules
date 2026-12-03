@@ -32,6 +32,11 @@ Usage:
   python modules/gsea_nes_module.py config.yaml gene_list.csv
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime

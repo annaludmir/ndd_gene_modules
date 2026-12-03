@@ -44,6 +44,11 @@ Usage:
   python modules/gene_clustering.py config_files/gene_clusters_combined_v3_config.yaml
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime

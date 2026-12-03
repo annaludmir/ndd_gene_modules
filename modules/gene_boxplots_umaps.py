@@ -28,6 +28,11 @@ Outputs (under results/additional_analyses/gene_boxplots_umaps/<subfolder>/):
     columns/<ColumnA>.png
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import re
 from pathlib import Path

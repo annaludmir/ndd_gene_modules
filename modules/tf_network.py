@@ -40,6 +40,11 @@ Usage:
   python modules/tf_network.py config.yaml --gene-list gene_lists/my_genes.csv --query-only
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime
@@ -951,10 +956,8 @@ def plot_tf_network(
     fig.suptitle(title, fontsize=12, y=1.01)
     plt.tight_layout()
     fig.savefig(fig_path, dpi=150, bbox_inches="tight")
-    svg_path = fig_path.with_suffix(".svg")
-    fig.savefig(svg_path, bbox_inches="tight")
     plt.close(fig)
-    print(f"  Saved: {fig_path.name} (+ {svg_path.name})")
+    print(f"  Saved: {fig_path.name} (+ {fig_path.with_suffix('.svg').name})")
 
 
 # ---------------------------------------------------------------------------
@@ -1087,10 +1090,8 @@ def plot_tf_network_connected(
     fig.suptitle(title, fontsize=12)
     plt.tight_layout()
     fig.savefig(fig_path, dpi=150, bbox_inches="tight")
-    svg_path = fig_path.with_suffix(".svg")
-    fig.savefig(svg_path, bbox_inches="tight")
     plt.close(fig)
-    print(f"  Saved: {fig_path.name} (+ {svg_path.name})")
+    print(f"  Saved: {fig_path.name} (+ {fig_path.with_suffix('.svg').name})")
 
 
 # ---------------------------------------------------------------------------

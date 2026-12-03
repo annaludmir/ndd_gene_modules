@@ -37,6 +37,11 @@ Output
     summary_enrichment.csv             enrichment across all datasets/columns
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import contextlib
 import datetime

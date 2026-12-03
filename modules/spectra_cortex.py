@@ -70,6 +70,11 @@ Usage:
     --umap-from data/full_adata_with_umap.h5ad --chemistry v3 --label cortex_v3
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 import json
 import os

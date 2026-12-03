@@ -27,6 +27,11 @@ Usage:
     --conditions Neuron Neuroblast --output results/.../nes_barplot.png
 """
 
+try:
+    from modules import svg_export  # noqa: F401  (every .png is also saved as .svg)
+except ImportError:
+    import svg_export  # noqa: F401
+
 import argparse
 from pathlib import Path
 
