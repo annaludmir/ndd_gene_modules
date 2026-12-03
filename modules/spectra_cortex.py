@@ -32,9 +32,22 @@ Steps (--steps, default all):
            (global factors plus those of the cell's class; classes not in the
            fit get the global ones), checked against the fitted scores on the
            subsample (projection_check.csv)
+  check    is a factor technical rather than biological? Per factor: share of
+           its variance explained by CellClass, by donor and by age (donor and
+           age also within class, i.e. on activity minus its class mean),
+           male / female activity ratio, Spearman r with the cell's total UMIs,
+           the donor with the highest mean activity; flagged when donor
+           explains >= --donor-eta2 (0.2) of the within-class variance and more
+           than cell class does, |r UMIs| > 0.5, or the sex ratio is > 3 (or
+           < 1/3). Donors and ages are confounded: a donor effect may be
+           development, not batch. When several donors share an age and age
+           explains most of it, the flag says "donor / age".
+           Donor / sex / age columns: --donor-col / --sex-col / --age-col, else
+           the first of the usual names found in obs
   plot     per factor: cortex UMAP coloured by activity (most active cells on
-           top) next to the mean activity per CellClass; and a factor x class
-           heatmap
+           top), the mean activity per CellClass and per donor (by age,
+           coloured by sex), the check's flag in the caption; and a factor x
+           class heatmap
 
 Outputs (results/additional_analyses/spectra_cortex/<label>/):
   model_state.pt, subsample_cells.csv, prior_sets.csv, fit_summary.csv,
@@ -48,6 +61,7 @@ Outputs (results/additional_analyses/spectra_cortex/<label>/):
   factor_gene_weights.csv  factors x model genes
   cell_scores.csv.gz       all cells x factors (projected activity)
   projection_check.csv, factor_scores_by_class.csv
+  factor_technical_check.csv, factor_scores_by_donor.csv
   umaps/<factor>_<label>.png, factor_class_heatmap.png
 
 Usage:
@@ -83,6 +97,11 @@ SPECTRA_DELTA = 0.001          # est_spectra's default delta
 N_ITER_PROJECT = 150
 LR_SCHEDULE = [1.0, 0.5, 0.1, 0.01, 0.001, 0.0001]     # Spectra's default
 UMAP_KEYS = ("X_umap", "UMAP")
+DONOR_COLS = ("donor_id", "Donor", "donor", "DonorID", "donor_name", "Individual", "individual",
+              "subject", "Subject", "sample_id", "SampleID", "Sample", "sample")
+SEX_COLS = ("sex", "Sex", "sex_ontology_term_id", "gender", "Gender")
+AGE_COLS = ("Age", "age", "age_pcw", "AgeWeeks", "development_stage")
+SEX_COLORS = {"M": "#4a72a8", "F": "#c3272b"}
 
 
 def log(msg: str) -> None:
@@ -374,11 +393,14 @@ def project(a, obs, rows, cls_all, sym, args, out_dir):
     if (pj.cols < 0).any():
         log(f"  [warning] {int((pj.cols < 0).sum())} model genes not in the h5ad")
     out = np.zeros((len(rows), pj.n), dtype=np.float32)
+    tot = np.zeros(len(rows))
     for sl, x in blocks(a, rows, args.chunk):
         out[sl] = pj.project(x, cls_all[rows[sl]])
+        tot[sl] = np.asarray(x.sum(axis=1)).ravel()
     names = obs.index[rows].astype(str)
     df = pd.DataFrame(out, index=names, columns=info.factor)
     df.insert(0, "cell_class", cls_all[rows])
+    df.insert(1, "total_umis", tot)
     df.to_csv(out_dir / "cell_scores.csv.gz")
     fitted_p = out_dir / "subsample_fitted_scores.csv.gz"
     if fitted_p.exists():
@@ -395,6 +417,114 @@ def project(a, obs, rows, cls_all, sym, args, out_dir):
         log(f"  projected vs fitted on {len(proj):,} subsample cells: median r "
             f"{chk.pearson_r.median():.3f} (min {chk.pearson_r.min():.3f})")
     log(f"  scores of {len(df):,} cells -> {out_dir / 'cell_scores.csv.gz'}")
+
+
+# ---------------------------------------------------------------- check
+def find_col(obs, given, candidates, what):
+    if given:
+        if given not in obs.columns:
+            raise KeyError(f"--{what}-col '{given}' not in obs")
+        return given
+    col = next((c for c in candidates if c in obs.columns), None)
+    log(f"  {what}: " + (f"obs['{col}']" if col else f"no column found (tried {list(candidates)})"))
+    return col
+
+
+def sex_code(v) -> str:
+    s = str(v).strip().lower()
+    if s in ("f", "female", "pato:0000383", "woman"):
+        return "F"
+    if s in ("m", "male", "pato:0000384", "man"):
+        return "M"
+    return "?"
+
+
+def eta2(X: pd.DataFrame, g) -> pd.Series:
+    """Share of each column's variance explained by the groups g (SS between / SS total)."""
+    mu = X.mean()
+    grp = X.groupby(np.asarray(g), observed=True)
+    ssb = (grp.mean() - mu).pow(2).mul(grp.size(), axis=0).sum()
+    sst = (X - mu).pow(2).sum()
+    return ssb / sst.replace(0, np.nan)
+
+
+def technical_check(a, args, out_dir):
+    info = pd.read_csv(out_dir / "factor_info.csv")
+    f = list(info.factor)
+    df = pd.read_csv(out_dir / "cell_scores.csv.gz", index_col=0)
+    obs = a.obs
+    pos = obs.index.astype(str).get_indexer(df.index.astype(str))
+    if (pos < 0).any():
+        raise ValueError(f"{int((pos < 0).sum())} cells of cell_scores not in the h5ad")
+    if "total_umis" not in df.columns:
+        log("  total UMIs not stored (older projection): reading them")
+        order = np.argsort(pos)
+        tot = np.zeros(len(pos))
+        for sl, x in blocks(a, pos[order], args.chunk):
+            tot[order[sl]] = np.asarray(x.sum(axis=1)).ravel()
+        df["total_umis"] = tot
+    X = df[f].astype(np.float64)
+    cls = df["cell_class"].astype(str).to_numpy()
+    resid = X - X.groupby(cls).transform("mean")               # activity minus class mean
+    res = pd.DataFrame(index=f)
+    res["eta2_cell_class"] = eta2(X, cls)
+    dcol = find_col(obs, args.donor_col, DONOR_COLS, "donor")
+    scol = find_col(obs, args.sex_col, SEX_COLS, "sex")
+    acol = find_col(obs, args.age_col, AGE_COLS, "age")
+    donor = obs[dcol].astype(str).to_numpy()[pos] if dcol else None
+    sex = np.array([sex_code(v) for v in obs[scol].to_numpy()[pos]]) if scol else None
+    age = obs[acol].astype(str).to_numpy()[pos] if acol else None
+    if donor is not None:
+        res["eta2_donor"] = eta2(X, donor)
+        res["eta2_donor_within_class"] = eta2(resid, donor)
+        dm = X.groupby(donor).mean()
+        ratio = dm / X.mean().replace(0, np.nan)
+        res["top_donor"] = ratio.idxmax()
+        res["top_donor_mean_ratio"] = ratio.max()
+        tab = dm.T.copy()                                       # factors x donors
+        meta = pd.DataFrame({"donor": donor}).groupby("donor").size().rename("n_cells").to_frame()
+        if sex is not None:
+            meta["sex"] = pd.Series(sex).groupby(donor).agg(lambda s: s.mode().iat[0])
+        if age is not None:
+            meta["age"] = pd.Series(age).groupby(donor).agg(lambda s: s.mode().iat[0])
+        long = dm.join(meta)
+        long.index.name = "donor"
+        long.to_csv(out_dir / "factor_scores_by_donor.csv")
+    if age is not None:
+        res["eta2_age"] = eta2(X, age)
+        res["eta2_age_within_class"] = eta2(resid, age)
+    if sex is not None and {"M", "F"} <= set(sex):
+        res["male_female_ratio"] = (X[sex == "M"].mean() / X[sex == "F"].mean().replace(0, np.nan))
+    age_separable = (donor is not None and age is not None
+                     and len(set(age)) < len(set(donor)))
+    if donor is not None and age is not None and not age_separable:
+        log("  every donor has its own age: a donor effect cannot be told apart from age")
+    lu = np.log1p(df["total_umis"].to_numpy())
+    rk = pd.Series(lu).rank().to_numpy()
+    res["spearman_r_total_umis"] = [np.corrcoef(pd.Series(X[c].to_numpy()).rank().to_numpy(), rk)[0, 1]
+                                    for c in f]
+    flags = []
+    for c in f:
+        r, why = res.loc[c], []
+        if "eta2_donor_within_class" in res and r.eta2_donor_within_class >= args.donor_eta2 \
+                and r.eta2_donor_within_class > r.eta2_cell_class:
+            # age can only be told apart from donor when donors share ages
+            agey = (age_separable and r.eta2_age_within_class >= 0.7 * r.eta2_donor_within_class)
+            why.append("donor / age" if agey else "donor")
+        if abs(r.spearman_r_total_umis) > 0.5:
+            why.append("UMIs")
+        if "male_female_ratio" in res and pd.notna(r.male_female_ratio) and \
+                (r.male_female_ratio > 3 or r.male_female_ratio < 1 / 3):
+            why.append("sex")
+        flags.append(", ".join(why))
+    res["technical_flag"] = flags
+    res.insert(0, "label", info.set_index("factor").label)
+    res.index.name = "factor"
+    res.to_csv(out_dir / "factor_technical_check.csv")
+    n = int((res.technical_flag != "").sum())
+    log(f"  {n}/{len(res)} factors flagged as possibly technical -> factor_technical_check.csv")
+    for c, r in res[res.technical_flag != ""].iterrows():
+        log(f"    {c} {r.label}: {r.technical_flag}")
 
 
 # ---------------------------------------------------------------- plot
@@ -422,6 +552,43 @@ def umap_coords(a, names: pd.Index, umap_from: str | None):
         src.file.close()
 
 
+def _age_key(v):
+    """Sortable age from e.g. '12', 'pcw12', '12 pcw', 'Carnegie stage 20'."""
+    import re
+    m = re.search(r"[-+]?\d+(\.\d+)?", str(v))
+    return float(m.group()) if m else np.inf
+
+
+def donor_panel(ax, don, factor, chk):
+    y = np.arange(len(don))
+    cols = [SEX_COLORS.get(s, "#999999") for s in don["sex"]] if "sex" in don else "#999999"
+    ax.barh(y, don[factor].to_numpy(), color=cols)
+    lab = [f"{d} ({a})" if "age" in don else str(d)
+           for d, a in zip(don.index, don["age"] if "age" in don else don.index)]
+    ax.set_yticks(y, lab, fontsize=6 if len(don) > 25 else 8)
+    ax.invert_yaxis()
+    ax.set_xlabel("mean activity")
+    ax.spines[["top", "right"]].set_visible(False)
+    t = "Per donor (by age)" if "age" in don else "Per donor"
+    if chk is not None:
+        c = chk.loc[factor]
+        bits = [f"class {c.eta2_cell_class:.2f}"]
+        if "eta2_donor_within_class" in c:
+            bits.append(f"donor in class {c.eta2_donor_within_class:.2f}")
+        if "eta2_age_within_class" in c:
+            bits.append(f"age in class {c.eta2_age_within_class:.2f}")
+        t += "\nvariance explained: " + ", ".join(bits)
+        t += f"\nr with total UMIs {c.spearman_r_total_umis:.2f}"
+        if "male_female_ratio" in c and pd.notna(c.male_female_ratio):
+            t += f"; male / female {c.male_female_ratio:.2f}"
+    ax.set_title(t, fontsize=8.5, fontweight="bold", loc="left")
+    if "sex" in don:
+        from matplotlib.patches import Patch
+        ax.legend(handles=[Patch(color=SEX_COLORS["M"], label="male"),
+                           Patch(color=SEX_COLORS["F"], label="female")],
+                  fontsize=7, frameon=False, loc="lower right")
+
+
 def plot(a, args, out_dir):
     info = pd.read_csv(out_dir / "factor_info.csv")
     df = pd.read_csv(out_dir / "cell_scores.csv.gz", index_col=0)
@@ -438,11 +605,19 @@ def plot(a, args, out_dir):
                                                                    replace=False))
     udir = out_dir / "umaps"
     udir.mkdir(exist_ok=True)
+    chk_p, don_p = out_dir / "factor_technical_check.csv", out_dir / "factor_scores_by_donor.csv"
+    chk = pd.read_csv(chk_p, index_col=0) if chk_p.exists() else None
+    don = pd.read_csv(don_p, index_col=0) if don_p.exists() else None
+    if don is not None:
+        key = don["age"].map(_age_key) if "age" in don else don["n_cells"] * 0
+        don = don.assign(_k=key).sort_values(["_k", "n_cells"]).drop(columns="_k")
     for r in info.itertuples():
         v = df[r.factor].to_numpy()[plot_idx]
         o = np.argsort(v)                                        # most active on top
-        fig, (ax, bx) = plt.subplots(1, 2, figsize=(15, 6.5),
-                                     gridspec_kw={"width_ratios": [1.25, 0.75]})
+        ncol = 3 if don is not None else 2
+        fig, axes = plt.subplots(1, ncol, figsize=(15 + 5 * (ncol - 2), 6.5),
+                                 gridspec_kw={"width_ratios": [1.25, 0.75, 0.9][:ncol]})
+        ax, bx = axes[0], axes[1]
         vmax = float(np.percentile(v, 99.5)) or float(v.max()) or 1.0
         ax.scatter(xy[plot_idx, 0], xy[plot_idx, 1], c="#cfcfcf", s=args.point_size,
                    linewidths=0, rasterized=True)              # all cells, grey
@@ -462,12 +637,19 @@ def plot(a, args, out_dir):
         bx.set_xlabel("mean activity")
         bx.spines[["top", "right"]].set_visible(False)
         bx.set_title("Per CellClass", fontsize=10, fontweight="bold", loc="left")
+        if don is not None:
+            donor_panel(axes[2], don, r.factor, chk)
         genes = str(r.top_genes).split("|")[:15]
         seed = ("no prior set (free factor)" if r.free else
                 f"prior set {r.prior_set} (overlap {r.prior_set_overlap:.2f})")
-        fig.suptitle(f"scope: {r.scope}; {seed}; best matching set {r.best_matching_set or '-'} "
-                     f"(overlap {r.best_overlap:.2f})\ntop genes: "
-                     + ", ".join(genes), fontsize=9, y=0.02, va="bottom")
+        best = r.best_matching_set if isinstance(r.best_matching_set, str) and r.best_matching_set else "-"
+        flag = ""
+        if chk is not None and isinstance(chk.at[r.factor, "technical_flag"], str):
+            flag = f"; POSSIBLY TECHNICAL: {chk.at[r.factor, 'technical_flag']}"
+        fig.suptitle(f"scope: {r.scope}; {seed}; best matching set {best} "
+                     f"(overlap {r.best_overlap:.2f}){flag}\ntop genes: "
+                     + ", ".join(genes), fontsize=9, y=0.02, va="bottom",
+                     color="#b2182b" if flag else "black")
         fig.tight_layout(rect=(0, 0.07, 1, 1))
         safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in str(r.label))[:60]
         fig.savefig(udir / f"{r.factor}_{safe}.png", dpi=200)
@@ -494,8 +676,13 @@ def main():
     p.add_argument("--h5ad", required=True, help="Cortex h5ad, raw counts in X.")
     p.add_argument("--prior", default=str(DEFAULT_PRIOR))
     p.add_argument("--label", required=True)
-    p.add_argument("--steps", nargs="+", default=["fit", "project", "plot"],
-                   choices=["fit", "project", "plot"])
+    p.add_argument("--steps", nargs="+", default=["fit", "project", "check", "plot"],
+                   choices=["fit", "project", "check", "plot"])
+    p.add_argument("--donor-col", default=None, help="obs column for donors (default: guessed).")
+    p.add_argument("--sex-col", default=None)
+    p.add_argument("--age-col", default=None)
+    p.add_argument("--donor-eta2", type=float, default=0.2,
+                   help="check: share of within-class variance explained by donor to flag a factor.")
     p.add_argument("--chemistry", default="v3", help="'' for all cells.")
     p.add_argument("--chemistry-col", default="Chemistry")
     p.add_argument("--class-col", default="CellClass")
@@ -536,6 +723,9 @@ def main():
     if "project" in args.steps:
         log("Project onto all cells")
         project(a, obs, rows, cls_all, sym, args, out_dir)
+    if "check" in args.steps:
+        log("Technical check (donor / sex / age / UMIs)")
+        technical_check(a, args, out_dir)
     if "plot" in args.steps:
         log("Plots")
         plot(a, args, out_dir)

@@ -20,7 +20,10 @@
 #
 #   sbatch running_scripts/python_spectra_cortex.sh                          # v3
 #   sbatch --export=ALL,CHEMISTRY=v2 running_scripts/python_spectra_cortex.sh
-#   STEPS="project plot" ...   redo projection / plots without refitting
+#   STEPS="project check plot" ...   redo projection / checks / plots without refitting
+#   STEPS="check plot" ...     add the technical check (donor / sex / age / UMIs) to a finished
+#                              run (a run projected before the check existed: total UMIs are
+#                              read from the h5ad again, ~10 min)
 #   TEST=true ...              300 epochs, small subsample (minutes)
 #
 # Needs scSpectra in the env (the ai-adata-miner Spectra runs used the same env):
@@ -33,7 +36,7 @@ cd /miridan-data/annaludmir/ndd_gene_modules
 ENV=/miridan-data/annaludmir/conda-envs/jupyter-scanpy_new
 
 CHEMISTRY=${CHEMISTRY:-v3}
-STEPS=${STEPS:-fit project plot}
+STEPS=${STEPS:-fit project check plot}
 TEST=${TEST:-false}
 
 if ! mamba run -p "$ENV" python -c "import Spectra" 2>/dev/null; then
