@@ -23,6 +23,14 @@ each run.
    ranking (the GES run and threshold of that run's config).
    Both lists are subsets of the leading edge of the same ranking, so both are
    expected to be enriched: the comparison is which side carries more of it.
+5. Direct comparison of the two lists (NES compares each list with random
+   sets, not with the other list), per run:
+   - ES difference, label permutation: ES(A) - ES(B) against --n-perm-diff
+     random splits of the pooled genes into sets of the same sizes (two-sided).
+   - GES ranks: Mann-Whitney of the lists' GES scores in the condition, with
+     the rank-biserial effect size (> 0: list A higher) and median percentiles.
+   - Specific genes: share of each list with GES >= --specific-ges (default 1,
+     "specifically expressed" as in the hypergeometric analysis), Fisher test.
 
 Outputs (results/additional_analyses/ipc_leading_coexpression/<label>/):
   leading_genes_coexpression.csv   per leading gene: source runs, % detected,
@@ -30,6 +38,7 @@ Outputs (results/additional_analyses/ipc_leading_coexpression/<label>/):
   coexpression_scatter.png         r with anchor A vs r with anchor B
   gsea_comparison.csv              per run x list: NES, nominal p, size, lead genes
   gsea_comparison.png              running ES of both lists per run
+  list_comparison.csv / .png       the direct comparison (5.), GES percentiles
 
 Usage:
   python modules/ipc_leading_coexpression.py \
@@ -93,18 +102,19 @@ def leading_genes(run_dir: Path, column: str, condition: str) -> list[str]:
     return split_genes(r.iloc[0]["Lead_genes"])
 
 
-def ges_ranking(run_dir: Path, column: str, condition: str) -> pd.Series:
-    """The GES ranking GSEA used for this condition in this run."""
+def ges_ranking(run_dir: Path, column: str, condition: str) -> tuple[pd.Series, pd.Series]:
+    """(the GES ranking GSEA used for this condition in this run, i.e. above the
+    run's min_ges_score_threshold; all GES scores of the condition), descending."""
     cfg = run_config(run_dir)
     root = Path(cfg.get("ndd_gene_modules_folder_root", "."))
     spec = (cfg.get("column_conditions_for_gsea") or {}).get(column)
     folder = Path(column_ges_folder(spec, cfg.get("ges_results_folder", "")))
     folder = folder if folder.is_absolute() else root / folder
     g = pd.read_csv(folder / "data" / f"ges_spec_{column}_{condition}.csv")
+    full = (g.drop_duplicates("gene").set_index("gene")["ges_score"].astype(float)
+            .sort_values(ascending=False))
     thr = (cfg.get("gsea") or {}).get("min_ges_score_threshold")
-    if thr is not None:
-        g = g[g["ges_score"] > thr]
-    return g.set_index("gene")["ges_score"].astype(float).sort_values(ascending=False)
+    return (full[full > thr] if thr is not None else full), full
 
 
 # ---------------------------------------------------------------- expression
@@ -219,6 +229,125 @@ def es_figure(rankings, lists, comp, title, path):
     plt.close(fig)
 
 
+# ---------------------------------------------------------------- direct comparisons
+def _es_many(scores: np.ndarray, hits: np.ndarray) -> np.ndarray:
+    """GSEA ES (weight 1, signed peak) of each row of a boolean hit matrix."""
+    w = np.abs(scores)
+    hw = hits * w
+    p_hit = hw / hw.sum(1, keepdims=True)
+    p_miss = (~hits) / (scores.size - hits.sum(1, keepdims=True))
+    run = np.cumsum(p_hit - p_miss, axis=1)
+    i = np.abs(run).argmax(1)
+    return run[np.arange(len(run)), i]
+
+
+def es_difference_test(rank: pd.Series, ga: list, gb: list, n_perm: int, seed: int = 6,
+                       chunk: int = 250) -> dict:
+    """ES(A) - ES(B) on the ranking, against random splits of the pooled genes
+    of A and B into sets of the same sizes (label permutation). Two-sided p."""
+    ga = [g for g in ga if g in rank.index]
+    gb = [g for g in gb if g in rank.index]
+    pooled = np.array([rank.index.get_loc(g) for g in dict.fromkeys(ga + gb)])
+    na, nb = len(ga), len(gb)
+    if na < 2 or nb < 2 or na + nb > len(pooled):   # overlapping lists: no clean split
+        return {"ES_A": np.nan, "ES_B": np.nan, "ES_diff": np.nan, "p_ES_diff": np.nan}
+    scores = rank.to_numpy(float)
+    n = scores.size
+
+    def es_of(idx_sets):
+        hits = np.zeros((len(idx_sets), n), dtype=bool)
+        for k, ix in enumerate(idx_sets):
+            hits[k, ix] = True
+        return _es_many(scores, hits)
+
+    es_a, es_b = es_of([pooled[:na], pooled[na:]])
+    obs = es_a - es_b
+    rng = np.random.default_rng(seed)
+    null = []
+    for start in range(0, n_perm, chunk):
+        m = min(chunk, n_perm - start)
+        perms = [rng.permutation(pooled) for _ in range(m)]
+        null.append(es_of([p[:na] for p in perms]) - es_of([p[na:] for p in perms]))
+    null = np.concatenate(null)
+    p = (np.sum(np.abs(null) >= abs(obs)) + 1) / (n_perm + 1)
+    return {"ES_A": es_a, "ES_B": es_b, "ES_diff": obs, "p_ES_diff": p}
+
+
+def percentile(full: pd.Series) -> pd.Series:
+    """GES percentile of each gene in the condition (100 = top score)."""
+    r = full.rank(ascending=False, method="average")
+    return 100 * (1 - (r - 1) / max(len(full) - 1, 1))
+
+
+def direct_comparison(rankings, fulls, lists, args) -> pd.DataFrame:
+    (na_, ga), (nb_, gb) = list(lists.items())
+    rows = []
+    for run in rankings:
+        rank, full = rankings[run], fulls[run]
+        pct = percentile(full)
+        sa, sb = full.reindex(ga).dropna(), full.reindex(gb).dropna()
+        rec = {"run": run, "list_A": na_, "list_B": nb_,
+               "n_A_with_GES": len(sa), "n_B_with_GES": len(sb)}
+        # 1. label permutation of the ES difference
+        rec.update(es_difference_test(rank, ga, gb, args.n_perm_diff))
+        # 2. ranks: GES scores of A vs B (Mann-Whitney), effect size rank-biserial
+        if len(sa) and len(sb):
+            u, p = stats.mannwhitneyu(sa, sb, alternative="two-sided")
+            rec.update({"median_GES_A": sa.median(), "median_GES_B": sb.median(),
+                        "median_pct_A": pct[sa.index].median(),
+                        "median_pct_B": pct[sb.index].median(),
+                        "rank_biserial": 2 * u / (len(sa) * len(sb)) - 1,
+                        "p_mannwhitney": p})
+        # 3. share of condition-specific genes (GES >= --specific-ges): Fisher
+        ka, kb = int((sa >= args.specific_ges).sum()), int((sb >= args.specific_ges).sum())
+        if len(sa) and len(sb):
+            odds, p = stats.fisher_exact([[ka, len(sa) - ka], [kb, len(sb) - kb]])
+            rec.update({"n_specific_A": ka, "n_specific_B": kb,
+                        "frac_specific_A": ka / len(sa), "frac_specific_B": kb / len(sb),
+                        "odds_ratio_specific": odds, "p_fisher_specific": p})
+        rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+def _p(p) -> str:
+    return "NA" if pd.isna(p) else (f"{p:.2g}" if p >= 0.001 else f"{p:.1e}")
+
+
+def direct_figure(fulls, lists, dc, args, path):
+    names = list(lists)
+    short = [n.rsplit("_", 2)[-2] if n.endswith("_coexpressed") else n for n in names]
+    fig, axes = plt.subplots(1, len(fulls), figsize=(4.6 * len(fulls), 4.8), squeeze=False)
+    rng = np.random.default_rng(0)
+    for ax, run in zip(axes[0], fulls):
+        pct = percentile(fulls[run])
+        data = [pct.reindex(lists[n]).dropna() for n in names]
+        ax.boxplot(data, positions=[0, 1], widths=0.5, showfliers=False,
+                   medianprops={"color": "black"})
+        for k, d in enumerate(data):
+            ax.scatter(k + rng.uniform(-0.15, 0.15, len(d)), d, s=14, alpha=0.8,
+                       color=LIST_COLORS[k], zorder=3)
+        r = dc[dc["run"] == run]
+        if not r.empty:
+            r = r.iloc[0]
+            ax.set_title(
+                f"{run}\n"
+                f"ES {r.get('ES_A', np.nan):.2f} vs {r.get('ES_B', np.nan):.2f}: "
+                f"permutation p {_p(r.get('p_ES_diff'))}\n"
+                f"GES ranks: Mann-Whitney p {_p(r.get('p_mannwhitney'))} "
+                f"(rank-biserial {r.get('rank_biserial', np.nan):+.2f})\n"
+                f"GES >= {args.specific_ges:g}: {r.get('frac_specific_A', np.nan):.0%} vs "
+                f"{r.get('frac_specific_B', np.nan):.0%}, Fisher p {_p(r.get('p_fisher_specific'))}",
+                fontsize=8.5, loc="left")
+        ax.set_xticks([0, 1], [f"{s}\n(n={len(d)})" for s, d in zip(short, data)])
+        ax.set_ylabel(f"{args.condition} GES percentile (100 = top)")
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.suptitle(f"Co-expressed lists compared directly (rank-biserial > 0: "
+                 f"{short[0]} higher)", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
 def scatter_figure(tab, a, b, args, path):
     fig, ax = plt.subplots(figsize=(5.6, 5.2))
     col = {a: LIST_COLORS[0], b: LIST_COLORS[1], "": "#bbbbbb"}
@@ -264,6 +393,10 @@ def main():
     p.add_argument("--min-pct", type=float, default=1.0,
                    help="Min %% of the cells a gene is detected in.")
     p.add_argument("--n-perm", type=int, default=1000)
+    p.add_argument("--n-perm-diff", type=int, default=10000,
+                   help="Label permutations for the ES difference between the two lists.")
+    p.add_argument("--specific-ges", type=float, default=1.0,
+                   help="GES at or above which a gene counts as specific to the condition.")
     p.add_argument("--chunk", type=int, default=20000)
     p.add_argument("--genes-dir", default="data/genes_for_analyses")
     p.add_argument("--output-dir", default="results/additional_analyses/ipc_leading_coexpression")
@@ -332,7 +465,9 @@ def main():
 
     # 4. GSEA comparison
     log("GSEA of the two lists on the Neuronal IPC rankings")
-    rankings = {lab: ges_ranking(run_dir, args.column, args.condition) for run_dir, lab in runs}
+    both = {lab: ges_ranking(run_dir, args.column, args.condition) for run_dir, lab in runs}
+    rankings = {lab: v[0] for lab, v in both.items()}
+    fulls = {lab: v[1] for lab, v in both.items()}
     comp = compare(rankings, lists, args)
     comp.to_csv(out / "gsea_comparison.csv", index=False)
     if not comp.empty:
@@ -340,6 +475,17 @@ def main():
     es_figure(rankings, lists, comp,
               f"Leading {args.condition} genes co-expressed with {a} vs {b}",
               out / "gsea_comparison.png")
+
+    # 5. the two lists against each other (not each against random sets)
+    log("Direct comparison: ES difference (label permutation), GES ranks, specific genes")
+    dc = direct_comparison(rankings, fulls, lists, args)
+    dc.to_csv(out / "list_comparison.csv", index=False)
+    if not dc.empty:
+        cols = [c for c in ["run", "ES_diff", "p_ES_diff", "median_pct_A", "median_pct_B",
+                            "rank_biserial", "p_mannwhitney", "frac_specific_A",
+                            "frac_specific_B", "p_fisher_specific"] if c in dc.columns]
+        log(dc[cols].round(4).to_string(index=False))
+    direct_figure(fulls, lists, dc, args, out / "list_comparison.png")
     log(f"Outputs: {out}")
 
 
