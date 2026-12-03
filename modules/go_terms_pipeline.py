@@ -53,6 +53,62 @@ def get_gene_lists_from_gsea_summary(
     return gene_lists
 
 
+def read_gene_file(path: Path) -> list[str]:
+    """A gene list file: a CSV with a 'gene' column, or plain text with one
+    gene per line (a header line 'gene' and empty lines are skipped; on a line
+    with commas / tabs the first field is the gene)."""
+    if path.suffix.lower() == ".csv":
+        df = pd.read_csv(path)
+        if "gene" in df.columns:
+            return df["gene"].dropna().astype(str).str.strip().tolist()
+    genes = []
+    for line in path.read_text().splitlines():
+        g = re.split(r"[,\t]", line.strip())[0].strip().strip('"')
+        if g and g.lower() != "gene":
+            genes.append(g)
+    return genes
+
+
+def get_gene_lists_from_files(gene_list_dir: str | Path, name_regex: str,
+                              recursive: bool = False) -> dict:
+    """{file stem: genes} for every .txt / .csv file in gene_list_dir whose file
+    name matches name_regex (re.search, so it may match any part of the name)."""
+    folder = Path(gene_list_dir)
+    if not folder.is_dir():
+        raise FileNotFoundError(f"Gene list folder not found: {folder}")
+    pattern = re.compile(name_regex)
+    files = sorted(p for p in (folder.rglob("*") if recursive else folder.iterdir())
+                   if p.is_file() and p.suffix.lower() in (".txt", ".csv")
+                   and pattern.search(p.name))
+    if not files:
+        names = sorted(p.name for p in folder.iterdir() if p.is_file())[:30]
+        raise ValueError(f"No .txt / .csv file in {folder} matches {name_regex!r}. "
+                         f"Files there: {names}")
+    gene_lists = {}
+    for p in files:
+        key = str(p.relative_to(folder).with_suffix("")) if recursive else p.stem
+        gene_lists[key] = read_gene_file(p)
+        print(f"  {p.name}: {len(gene_lists[key])} genes")
+    return gene_lists
+
+
+def write_combined_summary(results_by_condition: dict, outdir: Path, cutoff: float) -> None:
+    """All significant terms of all lists / conditions in one CSV."""
+    frames = []
+    for name, res in results_by_condition.items():
+        if res is not None and not res.empty and "Adjusted P-value" in res.columns:
+            sig = res[res["Adjusted P-value"] <= cutoff].copy()
+            sig.insert(0, "gene_list", name)
+            frames.append(sig)
+    if frames:
+        allsig = pd.concat(frames, ignore_index=True).sort_values(["gene_list", "Adjusted P-value"])
+        path = Path(outdir) / f"all_significant_hits_fdr_{cutoff}.csv"
+        allsig.to_csv(path, index=False)
+        print(f"\nAll significant terms ({len(allsig)} rows): {path}")
+    else:
+        print("\nNo significant terms in any list.")
+
+
 def run_go_enrichment_per_condition(
     gene_lists: dict,
     outdir: str | Path,
@@ -114,10 +170,32 @@ def build_arg_parser():
     parser = argparse.ArgumentParser(
         description="Run GO / pathway enrichment (Enrichr ORA) per condition from a GSEA summary CSV."
     )
-    parser.add_argument(
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument(
         "--summary-csv",
-        required=True,
         help="Path to GSEA_final_summary.csv containing Lead_genes, column, and condition columns.",
+    )
+    src.add_argument(
+        "--gene-list-dir",
+        help="Folder of gene list files (.txt one gene per line, or .csv with a 'gene' "
+             "column); the ones whose file name matches --name-regex are used.",
+    )
+    parser.add_argument(
+        "--name-regex",
+        default=".*",
+        help="With --gene-list-dir: Python regex searched in each file name, e.g. "
+             "'^ASD_.*neuroblasts' or 'v2_and_v3\\.txt$' (default: every file).",
+    )
+    parser.add_argument(
+        "--recursive",
+        action="store_true",
+        help="With --gene-list-dir: also look in its subfolders.",
+    )
+    parser.add_argument(
+        "--label",
+        default=None,
+        help="With --gene-list-dir: output folder name results/GO_terms/<label>_GO_enrichment "
+             "(default: the folder's name).",
     )
     parser.add_argument(
         "--outdir",
@@ -162,22 +240,31 @@ def build_arg_parser():
 if __name__ == "__main__":
     args = build_arg_parser().parse_args()
 
-    outdir = Path(args.outdir) if args.outdir else derive_outdir(args.summary_csv)
+    if args.summary_csv:
+        outdir = Path(args.outdir) if args.outdir else derive_outdir(args.summary_csv)
+        gene_lists = get_gene_lists_from_gsea_summary(
+            args.summary_csv,
+            column_conditions=args.column_conditions,
+        )
+        print(f"Found {len(gene_lists)} conditions in {args.summary_csv}")
+    else:
+        label = args.label or Path(args.gene_list_dir).resolve().name
+        outdir = (Path(args.outdir) if args.outdir
+                  else Path("results/GO_terms") / f"{label}_GO_enrichment")
+        print(f"Gene lists in {args.gene_list_dir} matching {args.name_regex!r}:")
+        gene_lists = get_gene_lists_from_files(args.gene_list_dir, args.name_regex,
+                                               recursive=args.recursive)
+        print(f"Found {len(gene_lists)} gene lists")
     print(f"Output directory: {outdir}")
 
-    gene_lists = get_gene_lists_from_gsea_summary(
-        args.summary_csv,
-        column_conditions=args.column_conditions,
-    )
-    print(f"Found {len(gene_lists)} conditions in {args.summary_csv}")
-
-    run_go_enrichment_per_condition(
+    results = run_go_enrichment_per_condition(
         gene_lists,
         outdir=outdir,
         organism=args.organism,
         cutoff=args.cutoff,
         min_genes=args.min_genes,
     )
+    write_combined_summary(results, outdir, args.cutoff)
 
     print(f"\nDone. Results saved to: {outdir}")
     sys.exit(0)
