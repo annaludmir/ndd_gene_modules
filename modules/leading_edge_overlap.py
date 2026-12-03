@@ -16,6 +16,10 @@ For each case (gene list x batch summary, from --cases):
     condition's GES ranking, with the hit positions below. Panel A: ranked
     in condition A (shared + A-only), panel B: ranked in condition B
     (shared + B-only), panel C: the Venn diagram.
+    With --score nes (default) each curve is on the NES scale: divided by the
+    mean peak ES of --n-perm random gene sets of the same size on the same
+    ranking (same sign), so its peak is that gene set's NES; the legend gives
+    NES and the permutation p. --score es: the raw running ES.
 
 The ranking of a condition is the GES file GSEA used:
 <GES run>/data/ges_spec_<column>_<condition>.csv, the GES run being the
@@ -163,15 +167,54 @@ def venn(ax, a: set, b: set, name_a: str, name_b: str, title: str) -> None:
     ax.set_title(title, fontsize=11, fontweight="bold")
 
 
-def es_panel(ax_es, ax_hit, rank, sets: list[tuple[str, list[str], str]], title: str):
+def null_peak_es(rank: pd.Series, k: int, n_perm: int, seed: int = 6,
+                 weight: float = 1.0, chunk: int = 200) -> np.ndarray:
+    """Peak ES of n_perm random gene sets of size k on the ranking (gene-set
+    permutation, as gseapy prerank)."""
+    scores = np.abs(rank.to_numpy(float)) ** weight
+    n = scores.size
+    rng = np.random.default_rng(seed)
+    out = []
+    for start in range(0, n_perm, chunk):
+        m = min(chunk, n_perm - start)
+        hits = np.zeros((m, n), dtype=bool)
+        np.put_along_axis(hits, np.argsort(rng.random((m, n)), axis=1)[:, :k], True, axis=1)
+        hw = hits * scores
+        run = np.cumsum(hw / hw.sum(1, keepdims=True) - (~hits) / (n - k), axis=1)
+        out.append(run[np.arange(m), np.abs(run).argmax(1)])
+    return np.concatenate(out)
+
+
+def normalize_es(rank: pd.Series, es: np.ndarray, nh: int, n_perm: int):
+    """(running ES / mean null peak ES of the same sign, NES, nominal p): the
+    curve on the NES scale, its peak being the set's NES."""
+    peak = es[np.argmax(np.abs(es))]
+    null = null_peak_es(rank, nh, n_perm)
+    same = null[null >= 0] if peak >= 0 else null[null < 0]
+    if same.size == 0:
+        return None, np.nan, np.nan
+    mean = np.abs(same).mean()
+    p = float((np.abs(same) >= abs(peak)).sum() / same.size)
+    return es / mean, peak / mean, p
+
+
+def es_panel(ax_es, ax_hit, rank, sets: list[tuple[str, list[str], str]], title: str,
+             score: str = "nes", n_perm: int = 1000):
     xmax = 0
     for name, genes, col in sets:
         es, pos, nh = running_es(rank, genes)
         if es is None:
             continue
-        peak = es[np.argmax(np.abs(es))]
-        ax_es.plot(np.arange(len(es)), es, color=col, lw=2.2,
-                   label=f"{name} (n={nh}) (peak={peak:.2f})")
+        if score == "nes":
+            curve, nes, p = normalize_es(rank, es, nh, n_perm)
+            if curve is None:
+                continue
+            ptxt = f"p<{1 / n_perm:.0e}" if p == 0 else f"p={p:.3g}"
+            label = f"{name} (n={nh}) (NES={nes:.2f}, {ptxt})"
+        else:
+            curve = es
+            label = f"{name} (n={nh}) (peak={es[np.argmax(np.abs(es))]:.2f})"
+        ax_es.plot(np.arange(len(curve)), curve, color=col, lw=2.2, label=label)
         ax_hit.vlines(pos, 0, 1, color=col, lw=1.2)
         xmax = max(xmax, pos.max())
     xmax = int(xmax * 1.03) + 10 if xmax else len(rank)
@@ -180,7 +223,8 @@ def es_panel(ax_es, ax_hit, rank, sets: list[tuple[str, list[str], str]], title:
         ax.spines[["top", "right"]].set_visible(False)
     ax_es.axhline(0, color="#888", lw=0.8, ls="--")
     ax_es.grid(True, ls="--", alpha=0.4)
-    ax_es.set_ylabel("Enrichment Score (ES)", fontweight="bold")
+    ax_es.set_ylabel("Normalized Enrichment Score (NES)" if score == "nes"
+                     else "Enrichment Score (ES)", fontweight="bold")
     ax_es.set_title(title, fontsize=11, fontweight="bold", loc="left")
     ax_es.legend(loc="upper left", fontsize=9)
     ax_es.tick_params(labelbottom=False)
@@ -229,7 +273,8 @@ def gene_table(ax, cols: list[tuple[str, list[str], str]], note: str) -> None:
 
 
 def case_figure(gl, summary, a, b, cond_a, cond_b, rank_a, rank_b, with_es, path,
-                lead_a=(), lead_b=(), n_top: int = 10, stats=None):
+                lead_a=(), lead_b=(), n_top: int = 10, stats=None,
+                score: str = "nes", n_perm: int = 1000):
     """stats: {condition: (NES, FDR, significant)} for the ES figure titles."""
     shared, a_only, b_only = sorted(a & b), sorted(a - b), sorted(b - a)
     stats = stats or {}
@@ -247,7 +292,8 @@ def case_figure(gl, summary, a, b, cond_a, cond_b, rank_a, rank_b, with_es, path
             ax_es = fig.add_subplot(gs[0, k])
             es_panel(ax_es, fig.add_subplot(gs[1, k]), rank,
                      [("Shared", shared, COLORS["shared"]),
-                      (f"{cond} only", own, COLORS[key])], title)
+                      (f"{cond} only", own, COLORS[key])], title,
+                     score=score, n_perm=n_perm)
             if cond in stats and stats[cond][2]:
                 ax_es.title.set_color("#b2182b")
         venn(fig.add_subplot(gs[:, 2]), a, b, cond_a, cond_b,
@@ -290,6 +336,12 @@ def main():
     p.add_argument("--es-plots", nargs="*", default=None,
                    help="Categories that get the ES panels. Default: every category "
                         "with 'only' in its name. Pass 'all' for every case.")
+    p.add_argument("--score", choices=["nes", "es"], default="nes",
+                   help="ES panels: running ES scaled to NES (each curve divided by the "
+                        "mean peak ES of random gene sets of its size; the peak is the "
+                        "set's NES), or the raw ES.")
+    p.add_argument("--n-perm", type=int, default=1000,
+                   help="Random gene sets per curve for the NES scaling.")
     p.add_argument("--n-top", type=int, default=10,
                    help="Venn-only figures: top genes listed per part (0 = none).")
     p.add_argument("--default-threshold", type=float, default=0.0,
@@ -338,7 +390,8 @@ def main():
                     with_es, path, split_genes(ra["lead_genes"]),
                     split_genes(rb["lead_genes"]), args.n_top,
                     {args.condition_a: (ra["NES"], ra["FDR_qval_BH"], significant(ra)),
-                     args.condition_b: (rb["NES"], rb["FDR_qval_BH"], significant(rb))})
+                     args.condition_b: (rb["NES"], rb["FDR_qval_BH"], significant(rb))},
+                    score=args.score, n_perm=args.n_perm)
         print(f"  {cat:16s} {gl:22s} {summ:10s} shared {len(a & b):3d} | "
               f"{args.condition_a}-only {len(a - b):3d} | {args.condition_b}-only "
               f"{len(b - a):3d}{'  (+ES)' if with_es else ''}")
