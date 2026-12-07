@@ -1,0 +1,30 @@
+name_of_run: "ges_score_for_cortex_velmeshev_et_al"
+ndd_gene_modules_folder_root: "/miridan-data/shirdekel1/ndd_gene_modules/"
+data_path: "data/datasets/processed/velmeshev_et_al_dataset_prenatal.h5ad"
+output_folder: "results/ges_score_results/"
+
+column_conditions:
+  cell_type:
+    - "neural cell"
+    - "astrocyte"
+    - "oligodendrocyte"
+    - "oligodendrocyte precursor cell"
+    - "microglial cell"
+    - "unknown"
+
+  tissue:
+    - "frontal cortex"
+    - "cingulate cortex"
+    - "temporal cortex"
+    - "cerebral cortex"
+    - "insular cortex"
+    - "primary motor cortex"
+    - "lateral ganglionic eminence"
+    - "caudal ganglionic eminence"
+    - "ganglionic eminence"
+    - "medial ganglionic eminence"
+
+expression_threshold: 0.05
+normalize_data: false
+permutations: false
+# n_permutations: 500  # optional

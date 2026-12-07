@@ -1,0 +1,69 @@
+run_name: "All genes Wang et al dataset first trimester"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+
+output_folder: "results/enrichment_results/wang_et_al_tri23_0610"
+ges_results_folder: "results/ges_score_results/ges_score_for_cortex_wang_et_al_trimesters23_20261006"
+gmt_folder: "data/genes/"
+
+analysis_mode: "gsea"     # or "deseq" or "both"
+
+gsea:
+  min_ges_score_threshold: 0
+
+deseq:
+  pseudobulk_folder: "data/.../psb/"
+  gene_names: "data/.../genes_100cells.txt"
+
+column_conditions_for_gsea:
+  Subclass:
+    - "Neuron"
+    - "Radial glia"
+    - "IPC-EN"
+    - "Astrocyte"
+    - "OPC"
+    - "IPC-Glia"
+    - "Microglia"
+    - "Unknown"
+    - "Vascular"
+    - "Cajal-Retzius cell"
+
+  NPCs:
+    - True
+    - False
+
+  tissue:
+    - "prefrontal cortex"
+    - "neocortex"
+    - "visual cortex"
+    - "Brodmann (1909) area 10"
+    - "telencephalon"
+    - "forebrain"
+    - "Brodmann (1909) area 17"
+ 
+  CellCyclePhase:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+  
+  CellCyclePhase_DD:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+
+  CellCyclePhase_calibrated:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+
+  Cycling:
+    - True
+    - False
+
+keep_only_significant: false
+nes_keep_threshold: 1.5

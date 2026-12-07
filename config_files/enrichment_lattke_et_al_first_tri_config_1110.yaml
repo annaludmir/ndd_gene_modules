@@ -1,0 +1,78 @@
+run_name: "All genes Lettke et al dataset first trimester"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+
+output_folder: "results/enrichment_results/lattke_et_al_first_tri_1110"
+ges_results_folder: "results/ges_score_results/ges_score_for_cortex_lattke_et_al_first_trimester_20261011"
+gmt_folder: "data/genes/"
+
+analysis_mode: "gsea"     # or "deseq" or "both"
+
+gsea:
+  min_ges_score_threshold: 0
+
+deseq:
+  pseudobulk_folder: "data/.../psb/"
+  gene_names: "data/.../genes_100cells.txt"
+
+column_conditions_for_gsea:
+  cell_class:
+    - "NEU"
+    - "RG"
+    - "IPC"
+    - "OPC"
+    - "IPC-Glia"
+    - "VASC"
+    - "AST"
+    - "MIC"
+
+  NPCs:
+    - True
+    - False
+ 
+  CellCyclePhase_bounded:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+  
+  CellCyclePhase_calibrated:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+
+  predicted_CellCyclePhase:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  Phase_Dominance:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  CellCyclePhase_4P:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+  
+  CellClass:
+    - "Neuron"
+    - "Radial glia"
+    - "Glioblast"
+    - "Neuroblast"
+    - "Neuronal IPC"
+    
+  Cycling_calibrated:
+    - True
+    - False
+
+keep_only_significant: false
+nes_keep_threshold: 1.5

@@ -1,0 +1,73 @@
+name_of_run: "ges_score_for_cortex_wang_et_al_first_trimester"
+ndd_gene_modules_folder_root: "/miridan-data/shirdekel1/ndd_gene_modules/"
+data_path: "data/datasets/processed/wang_et_al_dataset_first_trimester_masked_0709_2.h5ad"
+output_folder: "results/ges_score_results/"
+
+column_conditions:
+  Subclass:
+    - "Neuron"
+    - "Radial glia"
+    - "IPC-EN"
+    - "Astrocyte"
+    - "OPC"
+    - "IPC-Glia"
+    - "Microglia"
+    - "Unknown"
+    - "Vascular"
+    - "Cajal-Retzius cell"
+
+  NPCs:
+    derived:
+      boolean_expr: "Subclass in ['Radial glia', 'IPC-EN']"
+    conditions:
+      - True
+      - False
+
+  tissue:
+    - "prefrontal cortex"
+    - "neocortex"
+    - "visual cortex"
+    - "Brodmann (1909) area 10"
+    - "telencephalon"
+    - "forebrain"
+    - "Brodmann (1909) area 17"
+ 
+  CellCyclePhase:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  CellCyclePhase_DD:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  CCP_test:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  predicted_CellCyclePhase:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  CellClass:   
+    - "Neuron"
+    - "Radial glia"
+    - "Glioblast"
+    - "Neuroblast"
+    - "Neuronal IPC"
+
+expression_threshold: 0.05
+normalize_data: false
+permutations: false
+# n_permutations: 500  # optional

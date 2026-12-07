@@ -1,0 +1,72 @@
+name_of_run: "ges_score_for_cortex_lattke_et_al_first_trimester"
+ndd_gene_modules_folder_root: "/miridan-data/shirdekel1/ndd_gene_modules/"
+data_path: "data/datasets/processed/lattke_et_al_first_tri_1110.h5ad"
+output_folder: "results/ges_score_results/"
+
+column_conditions:
+  cell_class:
+    - "NEU"
+    - "RG"
+    - "IPC"
+    - "OPC"
+    - "IPC-Glia"
+    - "VASC"
+    - "AST"
+    - "MIC"
+
+  NPCs:
+    derived:
+      boolean_expr: "cell_class in ['RG', 'IPC']"
+    conditions:
+      - True
+      - False
+ 
+  CellCyclePhase_bounded:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+  
+  CellCyclePhase_calibrated:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+
+  predicted_CellCyclePhase:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+    
+  Phase_Dominance:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+    - "PostM"
+
+  CellCyclePhase_4P:
+    - "Non-cycling"
+    - "G1"
+    - "S"
+    - "G2M"
+  
+  CellClass:
+    - "Neuron"
+    - "Radial glia"
+    - "Glioblast"
+    - "Neuroblast"
+    - "Neuronal IPC"
+    
+  Cycling_calibrated:
+    - True
+    - False
+  
+expression_threshold: 0.05
+normalize_data: false
+permutations: false
+# n_permutations: 500  # optional

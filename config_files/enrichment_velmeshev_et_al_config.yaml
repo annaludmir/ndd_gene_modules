@@ -1,0 +1,39 @@
+run_name: "All genes Velmeshev et al dataset"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+
+output_folder: "results/enrichment_results/"
+ges_results_folder: "results/ges_score_results/ges_score_for_cortex_velmeshev_et_al_20260820"
+gmt_folder: "data/genes/"
+
+analysis_mode: "gsea"     # or "deseq" or "both"
+
+gsea:
+  min_ges_score_threshold: 0
+
+deseq:
+  pseudobulk_folder: "data/.../psb/"
+  gene_names: "data/.../genes_100cells.txt"
+
+column_conditions_for_gsea:
+  cell_type:
+    - "neural cell"
+    - "astrocyte"
+    - "oligodendrocyte"
+    - "oligodendrocyte precursor cell"
+    - "microglial cell"
+    - "unknown"
+
+  tissue:
+    - "frontal cortex"
+    - "cingulate cortex"
+    - "temporal cortex"
+    - "cerebral cortex"
+    - "insular cortex"
+    - "primary motor cortex"
+    - "lateral ganglionic eminence"
+    - "caudal ganglionic eminence"
+    - "ganglionic eminence"
+    - "medial ganglionic eminence"
+
+keep_only_significant: false
+nes_keep_threshold: 1.5
