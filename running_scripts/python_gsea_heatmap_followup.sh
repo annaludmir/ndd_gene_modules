@@ -46,7 +46,7 @@ COLUMNS=(
 
 # Substitutes where a dataset lacks a column / condition (keyed by the labels above,
 # e.g. Wang T2+3 has no CellClass: its Subclass instead); marked with a dagger.
-ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "All V3"
+ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "All V3"
       --substitutes config_files/gsea_heatmap_substitutes.yaml
       --gene-list-groups config_files/gsea_heatmap_gene_list_groups.yaml
       --output-dir results/additional_analyses/gsea_heatmap_followup)
