@@ -825,6 +825,8 @@ def run_ges_pipeline(config_path: str):
     # Save edited adata (with derived columns) into metadata
     print("\nSaving edited adata file with derived columns → metadata/edited_adata.h5ad")
     edited_adata_path = metadata_dir / "edited_adata.h5ad"
+    from h5ad_utils import make_writable
+    make_writable(adata)      # nullable-string indices (e.g. raw.var) -> plain strings
     adata.write_h5ad(str(edited_adata_path))
 
     # Precompute gene names once, aligned to adata.var

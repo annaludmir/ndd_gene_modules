@@ -488,6 +488,8 @@ def main():
 
     if x_orig is not None:
         adata.X = x_orig                 # save the file's own X, not the expm1 copy
+    from h5ad_utils import make_writable
+    make_writable(adata)                 # nullable-string indices (e.g. raw.var) -> plain strings
     out_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"\nSaving: {out_path}")
     adata.write_h5ad(str(out_path))
