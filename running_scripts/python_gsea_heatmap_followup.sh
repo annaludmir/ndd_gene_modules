@@ -32,7 +32,7 @@ SUMMARIES=(
   "$D/batch_summary_20261115_final_genes_to_run_on_cortex_v2.csv=Cortex V2"
   "$D/batch_summary_20261115_final_genes_to_run_on_all_layers.csv=All V3"
   "$D/batch_summary_20261115_final_genes_to_run_on_all_layers_v2.csv=All V2"
-  "$D/wang_et_al_first_tri_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
+  "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
   "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
   "$D/lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"
 )
