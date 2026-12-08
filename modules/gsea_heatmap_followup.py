@@ -32,7 +32,7 @@ Usage:
   python modules/gsea_heatmap_followup.py \
     --batch-summaries "cortex_v3.csv=Cortex V3" "cortex_v2.csv=Cortex V2" \
                       "all_v3.csv=All V3" "all_v2.csv=All V2" \
-                      "wang_t1.csv=Wang T1" "wang_t23.csv=Wang T2-3" \
+                      "wang_t1.csv=Wang T1" "wang_t23.csv=Wang T2+3" \
     --primary "Cortex V3" "All V3" --output-dir results/additional_analyses/gsea_heatmap_followup
 """
 

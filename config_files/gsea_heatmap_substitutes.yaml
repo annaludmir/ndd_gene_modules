@@ -24,7 +24,7 @@ Wang T1:
   CellCyclePhase:                 # all layers spells it Post-M
     Post-M: "CellCyclePhase: PostM"
 
-Wang T2-3:
+Wang T2+3:
   CellClass:                      # no CellClass in this file: the authors' Subclass
     Radial glia: "Subclass: Radial glia"
     Neuronal IPC: "Subclass: IPC-EN"

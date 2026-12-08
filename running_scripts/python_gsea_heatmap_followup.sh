@@ -26,26 +26,16 @@ module load mamba/mamba-1.5.8
 cd /miridan-data/annaludmir/ndd_gene_modules
 D=results/enrichment_results
 
-newest() {   # newest batch summary matching a pattern, e.g. newest "*_wang_et_al_first_tri"
-  ls -t $D/batch_summary_$1.csv 2>/dev/null | head -1
-}
-WANG_T1=$(newest "*_wang_et_al_first_tri")
-WANG_T23=$(newest "*_wang_et_al_tri23")
-LATTKE_T1=$(newest "*_lattke_et_al_first_tri_1110")
-
 # Block order in the follow-up heatmaps = this order; =Label under each block.
 SUMMARIES=(
   "$D/batch_summary_20261115_final_genes_to_run_on_cortex.csv=Cortex V3"
   "$D/batch_summary_20261115_final_genes_to_run_on_cortex_v2.csv=Cortex V2"
   "$D/batch_summary_20261115_final_genes_to_run_on_all_layers.csv=All V3"
   "$D/batch_summary_20261115_final_genes_to_run_on_all_layers_v2.csv=All V2"
-  "wang_et_al_first_tri_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
-  "wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
-  "lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"
+  "$D/wang_et_al_first_tri_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
+  "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
+  "$D/lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"
 )
-[[ -n "$WANG_T1" ]]  && SUMMARIES+=("$WANG_T1=Wang T1")    || echo "[warning] no Wang T1 batch summary"
-[[ -n "$WANG_T23" ]] && SUMMARIES+=("$WANG_T23=Wang T2-3") || echo "[warning] no Wang T2+3 batch summary"
-[[ -n "$LATTKE_T1" ]] && SUMMARIES+=("$LATTKE_T1=Lattke T1") || echo "[warning] no Lattke T1 batch summary"
 printf 'Summary: %s\n' "${SUMMARIES[@]}"
 
 # Gene lists, top to bottom (file name, optionally =Row label); empty = all.
