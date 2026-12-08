@@ -1,0 +1,44 @@
+# Gene list groups for gsea_heatmap_followup.py: one primary figure per group
+# (and column); the follow-up figures (one per gene list) are saved per group.
+#
+# <group>:
+#   - <gene list file name, without .csv>[=<label shown in the figures>]
+#
+# Gene lists in no group are left out (e.g. BP_GWAS_H3_annotation).
+
+microcephaly:
+  - microcephaly_genes
+
+ASD:
+  - ASD_HC
+  - autism_strong=ASD_SFARI_1
+  - ASD_SFARI_2
+  - ASD_SFARI_3
+  - ASD_SFARI_syndromic
+
+ASD_Satterstrom:
+  - ASD-predominant
+  - ASD-DD
+  - Satterstrom Gene Expression Regulation
+  - Satterstrom Neuronal Communication
+  - Sattertsrom Cytoskeleton=Satterstrom Cytoskeleton   # the file name has the typo
+  - Satterstrom Others
+
+MoodDisorders:
+  - BP
+  - BP_GWAS
+  - MDD
+  - ANX
+  - anxiety_GWAS_EFO_0006788_genes=ANX_GWAS
+  - SCZ_GWAS
+  - SCZ_exome
+
+Others:
+  - NDD_Fu
+  - ABM
+  - AD
+  - AD_GWAS
+  - EP
+  - PD
+  - RTE
+  - VBI

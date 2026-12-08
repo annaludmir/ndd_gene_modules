@@ -1,39 +1,46 @@
 """
 gsea_heatmap_followup.py
 
-GSEA NES heatmaps in two steps, drawn as in gsea_heatmap.py:
+GSEA NES heatmaps in two steps, drawn as in gsea_heatmap.py, per gene list group
+(--gene-list-groups, e.g. microcephaly, ASD, ASD_Satterstrom, MoodDisorders,
+Others; without it, all gene lists form one group):
 
-1. primary.png: the primary summaries only (e.g. Cortex V3 and All layers V3),
-   every column (or --columns), each column one block per summary.
-2. followup_<Column>.png, one per column with a significant result in step 1:
-   only the gene lists and conditions significant in that column in at least
-   one primary summary, and every summary side by side, primary and the rest
-   (e.g. Cortex V3 / V2, All V3 / V2, Wang et al. T1, Wang et al. T2+3), in the
-   order of --batch-summaries. Where a summary lacks a condition, its
+1. primary/<group>/primary_<group>_<Column>.png: the primary summaries only
+   (e.g. Cortex V3 and All layers V3), one figure per group and column: the
+   group's gene lists as rows, the column's conditions in one block per primary
+   summary.
+2. followup/<group>/followup_<gene list>.png, one per gene list with a
+   significant result in step 1: a row per column: condition significant for
+   that gene list in at least one primary summary, a column per summary (every
+   --batch-summaries entry, in that order: e.g. Cortex V3 / V2, All V3 / V2,
+   Wang T1, Wang T2+3, Lattke T1). Where a summary lacks a condition, its
    substitute from --substitutes (e.g. Wang T2+3 has no CellClass: Subclass
    IPC-EN for Neuronal IPC) is shown in its place, marked with a dagger and
-   listed under the figure and in substitutes_used.csv. A summary with none of
-   the conditions and no substitute is left out of that figure.
+   listed under the figure and in substitutes_used.csv; with no substitute the
+   cell is left empty.
 
 Significant: FDR_qval_BH < --sig-q (0.05) and NES > --sig-nes (1.5), i.e. the
 positive side of the batch summaries' is_significant.
 
 Inputs:
-  --batch-summaries  every summary, each =Label (the label under its block),
-                     in the order the blocks are drawn
-  --primary          the labels of the primary summaries (step 1)
-  --gene-lists       optional: only these lists (file name, optional =Row label)
-  --columns          optional: only these columns, in this order
+  --batch-summaries   every summary, each =Label, in the order of the columns
+  --primary           the labels of the primary summaries (step 1)
+  --gene-list-groups  optional YAML: group -> gene lists (file name, optional
+                      =Label), e.g. config_files/gsea_heatmap_gene_list_groups.yaml
+  --columns           optional: only these columns, in this order
+  --substitutes       optional YAML, e.g. config_files/gsea_heatmap_substitutes.yaml
 
-Outputs (--output-dir): primary.png, followup_<Column>.png (+ .pdf, .svg), and
-significant_primary.csv (the significant results of step 1).
+Outputs (--output-dir): the figures above (+ .pdf, .svg), significant_primary.csv
+(the significant results of step 1) and substitutes_used.csv.
 
 Usage:
   python modules/gsea_heatmap_followup.py \
     --batch-summaries "cortex_v3.csv=Cortex V3" "cortex_v2.csv=Cortex V2" \
                       "all_v3.csv=All V3" "all_v2.csv=All V2" \
                       "wang_t1.csv=Wang T1" "wang_t23.csv=Wang T2+3" \
-    --primary "Cortex V3" "All V3" --output-dir results/additional_analyses/gsea_heatmap_followup
+    --primary "Cortex V3" "All V3" \
+    --gene-list-groups config_files/gsea_heatmap_gene_list_groups.yaml \
+    --output-dir results/additional_analyses/gsea_heatmap_followup
 """
 
 try:
@@ -50,26 +57,52 @@ import yaml
 
 from gsea_heatmap import load, plot, split_label, stem
 
+DATASET = "Dataset"          # the single column block of the follow-up figures
 
-def row_labels(df: pd.DataFrame, lists: list[str], names: dict) -> list[tuple[str, str]]:
-    n = (df.dropna(subset=["num_genes_in_gene_list"]).groupby("_list")["num_genes_in_gene_list"]
-         .first() if "num_genes_in_gene_list" in df.columns else pd.Series(dtype=float))
-    out = []
-    for l in lists:
-        lab = names.get(l, l)
-        if l in n.index and pd.notna(n[l]):
-            lab = f"{lab}\n(n={int(n[l])})"
-        out.append((l, lab))
-    return out
+
+def safe(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(s)).strip("_")
+
+
+def gene_count(df: pd.DataFrame) -> dict:
+    if "num_genes_in_gene_list" not in df.columns:
+        return {}
+    n = pd.to_numeric(df["num_genes_in_gene_list"], errors="coerce")
+    return n.groupby(df["_list"]).first().dropna().astype(int).to_dict()
+
+
+def read_groups(path: str | None, all_lists: list[str]) -> tuple[dict, dict]:
+    """group -> gene lists (in order), and gene list -> label."""
+    if not path:
+        return {"all": all_lists}, {}
+    raw = yaml.safe_load(open(path)) or {}
+    groups, names, missing = {}, {}, []
+    for g, items in raw.items():
+        keep = []
+        for it in items or []:
+            name, lab = split_label(str(it))
+            name = stem(name)
+            if lab:
+                names[name] = lab
+            (keep if name in all_lists else missing).append(name)
+        if keep:
+            groups[str(g)] = keep
+    if missing:
+        print(f"  [warning] gene lists of {path} not in the batch summaries: {missing}")
+    left = [l for l in all_lists if not any(l in v for v in groups.values())]
+    if left:
+        print(f"  Gene lists in no group (left out): {left}")
+    return groups, names
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Primary GSEA heatmap + follow-up per significant column.")
+    ap = argparse.ArgumentParser(description="Primary GSEA heatmaps + follow-up per significant gene list.")
     ap.add_argument("--batch-summaries", nargs="+", required=True,
-                    help="All summaries, each path=Label, in block order.")
+                    help="All summaries, each path=Label, in column order.")
     ap.add_argument("--primary", nargs="+", required=True,
                     help="Labels of the primary summaries (e.g. 'Cortex V3' 'All V3').")
-    ap.add_argument("--gene-lists", nargs="+", default=None)
+    ap.add_argument("--gene-list-groups", default=None,
+                    help="YAML: group -> gene lists (NAME[=Label]); one set of figures per group.")
     ap.add_argument("--columns", nargs="+", default=None)
     ap.add_argument("--sig-q", type=float, default=0.05)
     ap.add_argument("--sig-nes", type=float, default=1.5)
@@ -94,101 +127,105 @@ def main():
     df["_sub"] = df["_summary"]                       # always one block per summary
     df["NES"] = pd.to_numeric(df["NES"], errors="coerce")
     df["FDR_qval_BH"] = pd.to_numeric(df["FDR_qval_BH"], errors="coerce")
-
-    names = {}
-    if args.gene_lists:
-        keep = []
-        for g in args.gene_lists:
-            name, lab = split_label(g)
-            keep.append(stem(name))
-            if lab:
-                names[stem(name)] = lab
-        df = df[df["_list"].isin(keep)]
-        list_order = [l for l in keep if l in set(df["_list"])]
-    else:
-        list_order = sorted(df["_list"].unique())
     if args.columns:
         df = df[df["column_condition_title"].isin(args.columns)]
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
+    groups_of, names = read_groups(args.gene_list_groups, sorted(df["_list"].unique()))
+    n_genes = gene_count(df)
+
+    def row_label(l):
+        lab = names.get(l, l)
+        return f"{lab}\n(n={n_genes[l]})" if l in n_genes else lab
+
     prim = df[df["_summary"].isin(args.primary)]
     if prim.empty:
-        raise ValueError("no rows in the primary summaries (after --gene-lists / --columns)")
+        raise ValueError("no rows in the primary summaries (after --columns)")
     col_order = args.columns or list(dict.fromkeys(prim["column_condition_title"]))
     cond_order = {t: list(dict.fromkeys(df.loc[df["column_condition_title"] == t,
                                                "column_condition_value"]))
                   for t in df["column_condition_title"].unique()}
 
-    # 1. primary heatmap: every column, one block per primary summary
-    groups = []
-    for t in col_order:
-        for s in args.primary:
-            present = set(prim.loc[(prim["column_condition_title"] == t) & (prim["_summary"] == s),
-                                   "column_condition_value"])
-            conds = [c for c in cond_order.get(t, []) if c in present]
-            if conds:
-                groups.append((t, s, conds))
-    rows = row_labels(df, [l for l in list_order if l in set(prim["_list"])], names)
-    print(f"\nPrimary: {len(rows)} gene lists, {len(col_order)} columns")
-    plot(df, rows, groups, args.nes_cutoff, args.trend_q, args.vmax,
-         f"{' and '.join(args.primary)}", out / "primary.png")
+    # 1. primary: per group and column, one block per primary summary
+    for grp, lists in groups_of.items():
+        lists = [l for l in lists if l in set(prim["_list"])]
+        if not lists:
+            continue
+        print(f"\nPrimary, {grp}: {len(lists)} gene lists")
+        for t in col_order:
+            blocks = []
+            for s in args.primary:
+                present = set(prim.loc[(prim["column_condition_title"] == t)
+                                       & (prim["_summary"] == s), "column_condition_value"])
+                conds = [c for c in cond_order.get(t, []) if c in present]
+                if conds:
+                    blocks.append((t, s, conds))
+            if blocks:
+                plot(df, [(l, row_label(l)) for l in lists], blocks, args.nes_cutoff,
+                     args.trend_q, args.vmax, f"{grp}: {t} ({' and '.join(args.primary)})",
+                     out / "primary" / safe(grp) / f"primary_{safe(grp)}_{safe(t)}.png")
 
-    # 2. significant results of the primary summaries, per column
+    # 2. significant results of the primary summaries
     sig = prim[(prim["FDR_qval_BH"] < args.sig_q) & (prim["NES"] > args.sig_nes)]
     sig[["_summary", "_list", "column_condition_title", "column_condition_value", "NES",
          "FDR_qval_BH"]].rename(columns={"_summary": "summary", "_list": "gene_list"}) \
-        .sort_values(["column_condition_title", "gene_list", "column_condition_value"]) \
+        .sort_values(["gene_list", "column_condition_title", "column_condition_value"]) \
         .to_csv(out / "significant_primary.csv", index=False)
     print(f"\nSignificant in the primary summaries (FDR < {args.sig_q:g}, NES > {args.sig_nes:g}): "
-          f"{len(sig)} results in {sig['column_condition_title'].nunique()} columns")
+          f"{len(sig)} results, {sig['_list'].nunique()} gene lists")
+
     subs = {}
     if args.substitutes:
         raw = yaml.safe_load(open(args.substitutes)) or {}
         subs = {str(s): {str(c): {str(k): str(v) for k, v in (m or {}).items()}
                          for c, m in (cols or {}).items()} for s, cols in raw.items()}
-    order = labels                                   # blocks in --batch-summaries order
+    idx = df.set_index(["_list", "_summary", "column_condition_title", "column_condition_value"])
+    idx = idx[~idx.index.duplicated()]
+    have = set(zip(df["_summary"], df["column_condition_title"], df["column_condition_value"]))
     used = []
-    for t in [c for c in col_order if c in set(sig["column_condition_title"])]:
-        st = sig[sig["column_condition_title"] == t]
-        conds = [c for c in cond_order[t] if c in set(st["column_condition_value"])]
-        lists = [l for l in list_order if l in set(st["_list"])]
-        groups, extra, marks, notes = [], [], set(), {}
-        for s in order:
-            have = set(df.loc[(df["column_condition_title"] == t) & (df["_summary"] == s),
-                              "column_condition_value"])
-            # a condition missing here: its substitute in this summary, if one is set
-            for c in conds:
-                spec = subs.get(s, {}).get(t, {}).get(c)
-                if c in have or not spec:
-                    continue
-                s_col, s_cond = [x.strip() for x in spec.split(":", 1)]
-                r = df[(df["_summary"] == s) & (df["column_condition_title"] == s_col)
-                       & (df["column_condition_value"] == s_cond)].copy()
-                if r.empty:
-                    print(f"  {t} / {c}: substitute {s_col}: {s_cond} not in {s}")
-                    continue
-                r["column_condition_title"], r["column_condition_value"] = t, c
-                extra.append(r)
-                marks |= {(l, t, s, c) for l in r["_list"]}
-                notes.setdefault(s, []).append(f"{c} = {s_col} {s_cond}")
-                used.append({"column": t, "condition": c, "summary": s,
-                             "substitute_column": s_col, "substitute_condition": s_cond})
-                have.add(c)
-            if have & set(conds):
-                groups.append((t, s, conds))
-            else:
-                print(f"  {t}: no {', '.join(conds)} in {s} (and no substitute) -> left out")
-        print(f"  {t}: {len(lists)} gene lists x {len(conds)} conditions, {len(groups)} summaries"
-              + (f", substitutes in {', '.join(notes)}" if notes else ""))
-        note = ("\n".join(["† substitute (the dataset has no such condition):"]
-                          + [f"   {s}: {'; '.join(v)}" for s, v in notes.items()])
-                if notes else None)
-        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", t)
-        plot(pd.concat([df] + extra, ignore_index=True) if extra else df,
-             row_labels(df, lists, names), groups, args.nes_cutoff, args.trend_q, args.vmax,
-             f"{t}: significant in {' / '.join(args.primary)}, in every dataset",
-             out / f"followup_{safe}.png", marks=marks, note=note)
+
+    # 3. follow-up: per gene list, its significant conditions x every summary
+    for grp, lists in groups_of.items():
+        for l in [l for l in lists if l in set(sig["_list"])]:
+            sl = sig[sig["_list"] == l]
+            conds = [(t, c) for t in col_order for c in cond_order[t]
+                     if ((sl["column_condition_title"] == t)
+                         & (sl["column_condition_value"] == c)).any()]
+            recs, marks, notes = [], set(), {}
+            for t, c in conds:
+                key = f"{t}␟{c}"
+                for s in labels:
+                    src = (t, c)
+                    if (s, t, c) not in have:          # the dataset lacks the condition
+                        spec = subs.get(s, {}).get(t, {}).get(c)
+                        if not spec:
+                            continue
+                        src = tuple(x.strip() for x in spec.split(":", 1))
+                        if (l, s) + src not in idx.index:
+                            print(f"  {l}: substitute {src[0]}: {src[1]} for {t}: {c} not in {s}")
+                            continue
+                        marks.add((key, DATASET, "", s))
+                        notes.setdefault(s, []).append(f"{t} {c} = {src[0]} {src[1]}")
+                        used.append({"gene_list": l, "column": t, "condition": c, "summary": s,
+                                     "substitute_column": src[0], "substitute_condition": src[1]})
+                    if (l, s) + src not in idx.index:
+                        continue
+                    r = idx.loc[(l, s) + src]
+                    recs.append({"_list": key, "column_condition_title": DATASET, "_sub": "",
+                                 "column_condition_value": s, "NES": r["NES"],
+                                 "FDR_qval_BH": r["FDR_qval_BH"]})
+            note = ("\n".join(["† substitute (the dataset has no such condition):"]
+                              + [f"   {s}: {'; '.join(v)}" for s, v in notes.items()])
+                    if notes else None)
+            print(f"  {grp} / {l}: {len(conds)} significant conditions"
+                  + (f", substitutes in {', '.join(notes)}" if notes else ""))
+            plot(pd.DataFrame(recs), [(f"{t}␟{c}", f"{t}: {c}") for t, c in conds],
+                 [(DATASET, "", labels)], args.nes_cutoff, args.trend_q, args.vmax,
+                 f"{row_label(l).replace(chr(10), ' ')}: significant in "
+                 f"{' / '.join(args.primary)}, in every dataset",
+                 out / "followup" / safe(grp) / f"followup_{safe(names.get(l, l))}.png",
+                 marks=marks, note=note)
     if used:
         pd.DataFrame(used).to_csv(out / "substitutes_used.csv", index=False)
 
