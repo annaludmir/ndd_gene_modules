@@ -98,9 +98,12 @@ def load(summaries: list[str]) -> pd.DataFrame:
 def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
          groups: list[tuple[str, str, list[str]]],
          nes_cutoff: float, trend_q: float, vmax: float, title: str | None,
-         out: Path) -> None:
+         out: Path, marks: set | None = None, note: str | None = None) -> None:
     """groups: (column title, summary label or "", conditions), blocks of one
-    column title next to each other."""
+    column title next to each other. marks: (list, column title, summary label,
+    condition) cells that get a dagger (e.g. a substitute condition); note: text
+    under the figure."""
+    marks = marks or set()
     lookup = df.set_index(["_list", "column_condition_title", "_sub", "column_condition_value"])
 
     # x position of every condition: a small gap between the summary blocks of
@@ -141,6 +144,9 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                 if star:
                     ax.text(cx + 0.5, r + 0.62, star, ha="center", va="center",
                             fontsize=11 if star == "*" else 9)
+                if (lst, g, sub, cond) in marks:
+                    ax.text(cx + 0.97, r + 0.03, "†", ha="right", va="top", fontsize=7,
+                            color="#444")
 
     # legend to the right of the heatmap, in data units (1 = one cell)
     lx = width + 1.0
@@ -211,6 +217,10 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
         x0, x1 = spans[0][0], spans[-1][-1] + 1
         label(t, (x0 + x1) / 2, title_dy, fontsize=11, fontweight="bold")
         hline(x0 + 0.05, x1 - 0.05, title_dy + 15)
+    if note:
+        ax.annotate(note, xy=(0, y_axes), xycoords=("data", "axes fraction"),
+                    xytext=(0, -(title_dy + 24)), textcoords="offset points", ha="left",
+                    va="top", fontsize=8, color="#444", annotation_clip=False)
     if title:
         ax.set_title(title, fontsize=12, fontweight="bold", loc="left", pad=12)
     out.parent.mkdir(parents=True, exist_ok=True)

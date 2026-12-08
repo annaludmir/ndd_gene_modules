@@ -1,0 +1,57 @@
+# Substitutes for gsea_heatmap_followup.py: when a summary (by its label in the
+# run script) has no <column> / <condition> of the cortex / human_dev summaries,
+# its "<column>: <condition>" given here is shown in that place instead, marked
+# with a dagger and listed under the figure. Used only where the original is missing.
+#
+# <summary label>:
+#   <column>:
+#     <condition>: "<substitute column>: <substitute condition>"
+#
+# Not substituted (no counterpart in cortex-only datasets): Region, RegionsGeneral,
+# MidbrainLineage and the non-cortical lineages (MGE_thalamic, Thalamic_local,
+# Hypothalamic_SST); Proliferation_CellCycle (not scored in these datasets).
+
+Wang T1:
+  CellClass:                      # Wang T1 has the 5 cortical classes itself
+    Oligo: "Subclass: OPC"
+    Immune: "Subclass: Microglia"
+    Vascular: "Subclass: Vascular"
+  InhibitorySubtype: &wang_inh    # interneuron origin; Wang: within inhibitory neurons
+    MGE: "InhibitoryGroup: IN_MGE"
+    LGE: "InhibitoryGroup: IN_dLGE"
+    CGE: "InhibitoryGroup: IN_CGE"
+  NeuronLineage: *wang_inh
+  CellCyclePhase:                 # all layers spells it Post-M
+    Post-M: "CellCyclePhase: PostM"
+
+Wang T2-3:
+  CellClass:                      # no CellClass in this file: the authors' Subclass
+    Radial glia: "Subclass: Radial glia"
+    Neuronal IPC: "Subclass: IPC-EN"
+    Glioblast: "Subclass: IPC-Glia"          # tri-potential glial IPC
+    Neuroblast: "ExcitatoryStage: EN_Newborn"  # newborn excitatory neurons (vs other excitatory neurons)
+    Neuron: "Subclass: Neuron"
+    Oligo: "Subclass: OPC"
+    Immune: "Subclass: Microglia"
+    Vascular: "Subclass: Vascular"
+  InhibitorySubtype: *wang_inh
+  NeuronLineage: *wang_inh
+  CellCyclePhase:
+    Post-M: "CellCyclePhase: PostM"
+
+Lattke T1:
+  CellClass:                      # Lattke has the 5 cortical classes itself
+    Oligo: "cell_class: OPC"
+    Immune: "cell_class: MIC"
+    Vascular: "cell_class: VASC"
+  InhibitorySubtype: &lattke_inh  # by marker: SST interneurons are MGE-, CALB2 CGE-derived
+    MGE: "InhibitoryGroup: IN_SST"
+    CGE: "InhibitoryGroup: IN_CALB2"
+  NeuronLineage: *lattke_inh
+  CellCyclePhase:                 # no CellCyclePhase in this file: the calibrated phases
+    G1: "CellCyclePhase_calibrated: G1"
+    S: "CellCyclePhase_calibrated: S"
+    G2M: "CellCyclePhase_calibrated: G2M"
+    PostM: "CellCyclePhase_calibrated: PostM"
+    Post-M: "CellCyclePhase_calibrated: PostM"
+    Non-cycling: "CellCyclePhase_calibrated: Non-cycling"
