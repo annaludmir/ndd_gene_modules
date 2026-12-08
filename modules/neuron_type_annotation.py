@@ -438,6 +438,9 @@ def main():
                         f"Default '{DEFAULT_MIDBRAIN_VALUE}'.")
     p.add_argument("--no-subtypes", action="store_true",
                    help="Skip the InhibitorySubtype and MidbrainLineage columns.")
+    p.add_argument("--x-log1p", action="store_true",
+                   help="adata.X holds log1p(UMI counts) (e.g. the processed Wang / Lattke "
+                        "files): the markers are scored on expm1(X); the output keeps X as is.")
     args = p.parse_args()
 
     in_path  = Path(args.h5ad_input).resolve()
@@ -450,6 +453,17 @@ def main():
     print(f"Loading: {in_path}")
     adata = sc.read_h5ad(str(in_path))
     print(f"  {adata.n_obs:,} cells × {adata.n_vars:,} genes")
+    x_orig = None
+    if args.x_log1p:
+        import scipy.sparse as sp
+        x_orig = adata.X
+        X = x_orig.copy()
+        if sp.issparse(X):
+            X.data = np.expm1(X.data)
+        else:
+            X = np.expm1(X)
+        adata.X = X
+        print("  X is log1p(counts): scoring on expm1(X)")
 
     if args.maturity_only:
         if NEURON_TYPE_COL not in adata.obs:
@@ -472,6 +486,8 @@ def main():
                                    midbrain_value=args.midbrain_value,
                                    min_ratio=args.subtype_min_ratio)
 
+    if x_orig is not None:
+        adata.X = x_orig                 # save the file's own X, not the expm1 copy
     out_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"\nSaving: {out_path}")
     adata.write_h5ad(str(out_path))

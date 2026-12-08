@@ -46,7 +46,11 @@ def load_config(config_path: str) -> dict:
     Optional:
         - cell_filter        obs expression (pandas eval syntax, may use
                              derived columns); only matching cells are kept,
-                             so they alone form each target's background
+                             so they alone form each target's background.
+                             A column given as a block may set its own
+                             `cell_filter` too: it applies to that column only
+                             (e.g. ExcitatoryGroup: excitatory neurons only),
+                             so different comparisons can share one run.
         - min_group_cells    minimum cells in a target and in its background
                              (default 100); targets below it are skipped, since
                              GES of a near-empty group is dominated by genes
@@ -854,7 +858,13 @@ def run_ges_pipeline(config_path: str):
         # (handles bytes and "b'X'" strings)
         adata.obs[condition_col] = adata.obs[condition_col].apply(normalize_label)
 
-        col_series = adata.obs[condition_col]
+        # A column's own cell_filter (e.g. excitatory neurons only) chooses the
+        # cells of this column alone, so its conditions are compared only with
+        # each other; the run-wide cell_filter (if any) applies to every column.
+        col_filter = spec.get("cell_filter") if isinstance(spec, dict) else None
+        ad_c = apply_cell_filter(adata, col_filter) if col_filter else adata
+
+        col_series = ad_c.obs[condition_col]
 
         # remove NaNs before sorting
         column_values = sorted(pd.unique(col_series.dropna()).tolist())
@@ -871,15 +881,15 @@ def run_ges_pipeline(config_path: str):
 
             print(f"\n  → Processing target: {target_raw}")
 
-            target_mask = (adata.obs[condition_col] == target).to_numpy()
-            target_data = adata[target_mask]
+            target_mask = (ad_c.obs[condition_col] == target).to_numpy()
+            target_data = ad_c[target_mask]
 
             if target_data.n_obs == 0:
                 print(f"  ⚠️ target '{target_raw}' has zero cells → skipping")
                 continue
 
             # Background = cells with any other label in this column
-            col_values = adata.obs[condition_col]
+            col_values = ad_c.obs[condition_col]
             n_background = int((col_values.notna() & ~target_mask).sum())
             if target_data.n_obs < min_group_cells or n_background < min_group_cells:
                 print(f"  ⚠️ '{target_raw}': {target_data.n_obs:,} target vs {n_background:,} "
@@ -895,7 +905,7 @@ def run_ges_pipeline(config_path: str):
                 print("  ⚠️ No genes pass expression threshold → skipping")
                 continue
 
-            filtered_adata = adata[:, expressed_mask].copy()
+            filtered_adata = ad_c[:, expressed_mask].copy()
             filtered_genes = [g for g, keep in zip(genes, expressed_mask) if keep]
 
             # Compute GES

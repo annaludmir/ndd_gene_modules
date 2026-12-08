@@ -1,8 +1,9 @@
-run_name: "All genes Wang et al dataset first trimester"
+run_name: "All genes Wang et al dataset trimesters 2 and 3"
 ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
 
 output_folder: "results/enrichment_results/wang_et_al_tri23_0610"
-ges_results_folder: "results/ges_score_results/ges_score_for_cortex_wang_et_al_trimesters23_20261006"
+# newest run of the merged GES config (…_20* = the run date)
+ges_results_folder: "results/ges_score_results/ges_score_for_wang_et_al_trimesters23_20*"
 gmt_folder: "data/genes/"
 
 analysis_mode: "gsea"     # or "deseq" or "both"
@@ -64,6 +65,48 @@ column_conditions_for_gsea:
   Cycling:
     - True
     - False
+
+  # ---- cell types (each compared within its own kind, see the GES config)
+  NeuronType:
+    - "Excitatory"
+    - "Inhibitory"
+
+  ExcitatoryGroup:
+    - "EN_Newborn"
+    - "EN_IT_Immature"
+    - "EN_nonIT_Immature"
+    - "EN_upper_IT"
+    - "EN_deep_IT"
+    - "EN_deep_nonIT"
+
+  ExcitatoryStage:
+    - "EN_Newborn"
+    - "EN_Immature"
+    - "EN_Mature"
+
+  InhibitoryGroup:
+    - "IN_MGE"
+    - "IN_CGE"
+    - "IN_dLGE"
+
+  InhibitoryStage:
+    - "IN_Immature"
+    - "IN_Mature"
+
+  NeuronMaturity:
+    - "Immature"
+    - "Intermediate"
+    - "Mature"
+
+  RGType:
+    - "vRG"
+    - "oRG"
+    - "tRG"
+
+  AstrocyteType:
+    - "Astrocyte_Immature"
+    - "Astrocyte_Fibrous"
+    - "Astrocyte_Protoplasmic"
 
 keep_only_significant: false
 nes_keep_threshold: 1.5

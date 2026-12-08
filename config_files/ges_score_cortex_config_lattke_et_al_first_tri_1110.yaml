@@ -1,6 +1,7 @@
-name_of_run: "ges_score_for_cortex_lattke_et_al_first_trimester"
-ndd_gene_modules_folder_root: "/miridan-data/shirdekel1/ndd_gene_modules/"
-data_path: "data/datasets/processed/lattke_et_al_first_tri_1110.h5ad"
+name_of_run: "ges_score_for_lattke_et_al_first_trimester"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+# the file with NeuronMaturity added (running_scripts/python_dataset_neuron_maturity.sh)
+data_path: "data/datasets/processed/lattke_et_al_first_tri_1110_neuron_maturity.h5ad"
 output_folder: "results/ges_score_results/"
 
 column_conditions:
@@ -66,6 +67,54 @@ column_conditions:
     - True
     - False
   
+
+  # ---- cell types: each column has its own cell_filter, so its conditions are
+  # compared only with each other (e.g. excitatory groups with other excitatory neurons)
+  NeuronType:
+    # glutamatergic vs GABAergic neurons, from the authors' cell_type
+    cell_filter: "cell_type in ['glutamatergic neuron', 'GABAergic neuron']"
+    derived:
+      rules:
+        Excitatory: "cell_type in ['glutamatergic neuron']"
+        Inhibitory: "cell_type in ['GABAergic neuron']"
+    conditions:
+      - "Excitatory"
+      - "Inhibitory"
+
+  ExcitatoryGroup:
+    # excitatory neurons only, authors' types: CUX2 (upper layer), TLE4 (deep), RORB (L4)
+    cell_filter: "author_cell_type in ['NEU_CUX2', 'NEU_TLE4', 'NEU_RORB']"
+    derived:
+      rules:
+        EN_CUX2_upper: "author_cell_type in ['NEU_CUX2']"
+        EN_TLE4_deep: "author_cell_type in ['NEU_TLE4']"
+        EN_RORB_L4: "author_cell_type in ['NEU_RORB']"
+    conditions:
+      - "EN_CUX2_upper"
+      - "EN_TLE4_deep"
+      - "EN_RORB_L4"
+
+  InhibitoryGroup:
+    # inhibitory neurons only, authors' types (RELN may include Cajal-Retzius cells)
+    cell_filter: "author_cell_type in ['NEU_SST', 'NEU_CALB2', 'NEU_RELN']"
+    derived:
+      rules:
+        IN_SST: "author_cell_type in ['NEU_SST']"
+        IN_CALB2: "author_cell_type in ['NEU_CALB2']"
+        IN_RELN: "author_cell_type in ['NEU_RELN']"
+    conditions:
+      - "IN_SST"
+      - "IN_CALB2"
+      - "IN_RELN"
+
+  NeuronMaturity:
+    # Braun et al. 2023 markers, as for the cortex / human_dev (from the _neuron_maturity h5ad)
+    cell_filter: "NeuronMaturity in ['Immature', 'Intermediate', 'Mature']"
+    conditions:
+      - "Immature"
+      - "Intermediate"
+      - "Mature"
+
 expression_threshold: 0.05
 normalize_data: false
 permutations: false

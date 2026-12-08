@@ -2,7 +2,8 @@ run_name: "All genes Lettke et al dataset first trimester"
 ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
 
 output_folder: "results/enrichment_results/lattke_et_al_first_tri_1110"
-ges_results_folder: "results/ges_score_results/ges_score_for_cortex_lattke_et_al_first_trimester_20261011"
+# newest run of the merged GES config (…_20* = the run date)
+ges_results_folder: "results/ges_score_results/ges_score_for_lattke_et_al_first_trimester_20*"
 gmt_folder: "data/genes/"
 
 analysis_mode: "gsea"     # or "deseq" or "both"
@@ -73,6 +74,26 @@ column_conditions_for_gsea:
   Cycling_calibrated:
     - True
     - False
+
+  # ---- cell types (each compared within its own kind, see the GES config)
+  NeuronType:
+    - "Excitatory"
+    - "Inhibitory"
+
+  ExcitatoryGroup:
+    - "EN_CUX2_upper"
+    - "EN_TLE4_deep"
+    - "EN_RORB_L4"
+
+  InhibitoryGroup:
+    - "IN_SST"
+    - "IN_CALB2"
+    - "IN_RELN"
+
+  NeuronMaturity:
+    - "Immature"
+    - "Intermediate"
+    - "Mature"
 
 keep_only_significant: false
 nes_keep_threshold: 1.5

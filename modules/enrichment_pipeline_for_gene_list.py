@@ -59,7 +59,11 @@ def load_config(config_path: str):
     config["output_folder"] = resolve(config["output_folder"])
     config["gmt_folder"] = resolve(config["gmt_folder"])
     config["gene_list_path"] = resolve(config["gene_list_path"])
-    config["ges_results_folder"] = resolve(config["ges_results_folder"])
+    from enrichment_columns import latest_match
+    try:   # "…_20*": the newest dated GES run of that name
+        config["ges_results_folder"] = latest_match(resolve(config["ges_results_folder"]))
+    except FileNotFoundError:
+        config["ges_results_folder"] = resolve(config["ges_results_folder"])
     if not config["ges_results_folder"].is_dir():
         raise FileNotFoundError(
             f"ges_results_folder not found: {config['ges_results_folder']} — set it to "
@@ -258,6 +262,17 @@ def run_gene_list_pipeline(config_path: str):
             shutil.copy2(src, dst)
         else:
             print(f"Config already in metadata: {dst} (skipping copy)")
+        # The config as used: every path resolved, including per-column GES folders
+        # given with a wildcard (…_*), so later steps (build_batch_summary.py) read
+        # the GES run actually used, not whatever is newest then.
+        def _plain(v):
+            if isinstance(v, dict):
+                return {k: _plain(x) for k, x in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [_plain(x) for x in v]
+            return str(v) if isinstance(v, Path) else v
+        with open(metadata_dir / "config_used.yaml", "w") as fh:
+            yaml.safe_dump(_plain(config), fh, sort_keys=False)
 
         # ---------- Step A: GMT ----------
         gmt_file = create_gmt_file(

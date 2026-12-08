@@ -1,6 +1,7 @@
-name_of_run: "ges_score_for_cortex_wang_et_al_first_trimester"
-ndd_gene_modules_folder_root: "/miridan-data/shirdekel1/ndd_gene_modules/"
-data_path: "data/datasets/processed/wang_et_al_dataset_first_trimester_0610.h5ad"
+name_of_run: "ges_score_for_wang_et_al_first_trimester"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+# the file with NeuronMaturity added (running_scripts/python_dataset_neuron_maturity.sh)
+data_path: "data/datasets/processed/wang_et_al_dataset_first_trimester_0610_neuron_maturity.h5ad"
 output_folder: "results/ges_score_results/"
 
 column_conditions:
@@ -67,6 +68,112 @@ column_conditions:
     - "Neuroblast"
     - "Neuronal IPC"
   
+
+  # ---- cell types: each column has its own cell_filter, so its conditions are
+  # compared only with each other (e.g. excitatory groups with other excitatory neurons)
+  NeuronType:
+    # glutamatergic (EN-*) vs GABAergic (IN-*) neurons, from the authors' Type
+    cell_filter: "Type in ['EN-Newborn', 'EN-IT-Immature', 'EN-Non-IT-Immature', 'EN-L2_3-IT', 'EN-L4-IT', 'EN-L5-IT', 'EN-L6-IT', 'EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b', 'IN-MGE-Immature', 'IN-MGE-SST', 'IN-MGE-PV', 'IN-CGE-Immature', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5', 'IN-dLGE-Immature']"
+    derived:
+      rules:
+        Excitatory: "Type in ['EN-Newborn', 'EN-IT-Immature', 'EN-Non-IT-Immature', 'EN-L2_3-IT', 'EN-L4-IT', 'EN-L5-IT', 'EN-L6-IT', 'EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b']"
+        Inhibitory: "Type in ['IN-MGE-Immature', 'IN-MGE-SST', 'IN-MGE-PV', 'IN-CGE-Immature', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5', 'IN-dLGE-Immature']"
+    conditions:
+      - "Excitatory"
+      - "Inhibitory"
+
+  ExcitatoryGroup:
+    # excitatory neurons only: newborn; immature IT / non-IT; upper-layer IT (L2/3, L4);
+    # deep IT (L5, L6); deep non-IT (L5-ET, L5/6-NP, L6-CT, L6b)
+    cell_filter: "Type in ['EN-Newborn', 'EN-IT-Immature', 'EN-Non-IT-Immature', 'EN-L2_3-IT', 'EN-L4-IT', 'EN-L5-IT', 'EN-L6-IT', 'EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b']"
+    derived:
+      rules:
+        EN_Newborn: "Type in ['EN-Newborn']"
+        EN_IT_Immature: "Type in ['EN-IT-Immature']"
+        EN_nonIT_Immature: "Type in ['EN-Non-IT-Immature']"
+        EN_upper_IT: "Type in ['EN-L2_3-IT', 'EN-L4-IT']"
+        EN_deep_IT: "Type in ['EN-L5-IT', 'EN-L6-IT']"
+        EN_deep_nonIT: "Type in ['EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b']"
+    conditions:
+      - "EN_Newborn"
+      - "EN_IT_Immature"
+      - "EN_nonIT_Immature"
+      - "EN_upper_IT"
+      - "EN_deep_IT"
+      - "EN_deep_nonIT"
+
+  ExcitatoryStage:
+    # excitatory neurons only: newborn / immature / mature
+    cell_filter: "Type in ['EN-Newborn', 'EN-IT-Immature', 'EN-Non-IT-Immature', 'EN-L2_3-IT', 'EN-L4-IT', 'EN-L5-IT', 'EN-L6-IT', 'EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b']"
+    derived:
+      rules:
+        EN_Newborn: "Type in ['EN-Newborn']"
+        EN_Immature: "Type in ['EN-IT-Immature', 'EN-Non-IT-Immature']"
+        EN_Mature: "Type in ['EN-L2_3-IT', 'EN-L4-IT', 'EN-L5-IT', 'EN-L6-IT', 'EN-L5-ET', 'EN-L5_6-NP', 'EN-L6-CT', 'EN-L6b']"
+    conditions:
+      - "EN_Newborn"
+      - "EN_Immature"
+      - "EN_Mature"
+
+  InhibitoryGroup:
+    # inhibitory neurons only, by origin: MGE (SST, PV, immature) / CGE (VIP, SNCG,
+    # LAMP5, immature) / dLGE (immature)
+    cell_filter: "Type in ['IN-MGE-Immature', 'IN-MGE-SST', 'IN-MGE-PV', 'IN-CGE-Immature', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5', 'IN-dLGE-Immature']"
+    derived:
+      rules:
+        IN_MGE: "Type in ['IN-MGE-Immature', 'IN-MGE-SST', 'IN-MGE-PV']"
+        IN_CGE: "Type in ['IN-CGE-Immature', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5']"
+        IN_dLGE: "Type in ['IN-dLGE-Immature']"
+    conditions:
+      - "IN_MGE"
+      - "IN_CGE"
+      - "IN_dLGE"
+
+  InhibitoryStage:
+    # inhibitory neurons only: immature / mature
+    cell_filter: "Type in ['IN-MGE-Immature', 'IN-MGE-SST', 'IN-MGE-PV', 'IN-CGE-Immature', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5', 'IN-dLGE-Immature']"
+    derived:
+      rules:
+        IN_Immature: "Type in ['IN-MGE-Immature', 'IN-CGE-Immature', 'IN-dLGE-Immature']"
+        IN_Mature: "Type in ['IN-MGE-SST', 'IN-MGE-PV', 'IN-CGE-VIP', 'IN-CGE-SNCG', 'IN-Mix-LAMP5']"
+    conditions:
+      - "IN_Immature"
+      - "IN_Mature"
+
+  NeuronMaturity:
+    # Braun et al. 2023 markers, as for the cortex / human_dev (from the _neuron_maturity h5ad)
+    cell_filter: "NeuronMaturity in ['Immature', 'Intermediate', 'Mature']"
+    conditions:
+      - "Immature"
+      - "Intermediate"
+      - "Mature"
+
+  RGType:
+    # radial glia only: ventricular / outer / truncated
+    cell_filter: "Type in ['RG-vRG', 'RG-oRG', 'RG-tRG']"
+    derived:
+      rules:
+        vRG: "Type in ['RG-vRG']"
+        oRG: "Type in ['RG-oRG']"
+        tRG: "Type in ['RG-tRG']"
+    conditions:
+      - "vRG"
+      - "oRG"
+      - "tRG"
+
+  AstrocyteType:
+    # astrocytes only (Protoplasmic: < 100 cells, skipped by min_group_cells)
+    cell_filter: "Type in ['Astrocyte-Immature', 'Astrocyte-Fibrous', 'Astrocyte-Protoplasmic']"
+    derived:
+      rules:
+        Astrocyte_Immature: "Type in ['Astrocyte-Immature']"
+        Astrocyte_Fibrous: "Type in ['Astrocyte-Fibrous']"
+        Astrocyte_Protoplasmic: "Type in ['Astrocyte-Protoplasmic']"
+    conditions:
+      - "Astrocyte_Immature"
+      - "Astrocyte_Fibrous"
+      - "Astrocyte_Protoplasmic"
+
 expression_threshold: 0.05
 normalize_data: false
 permutations: false
