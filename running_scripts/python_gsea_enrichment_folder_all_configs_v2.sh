@@ -51,6 +51,9 @@ create_temp_config() {
     -e 's|^gene_list_path:.*$|gene_list_path: "'"$gene_list_path"'"|' \
     -e 's|^run_name: ".*"$|run_name: "'"$run_name"'"|' \
     "$source_config" > "$temp_config"
+  # configs without these lines (e.g. the external datasets'): add them
+  grep -q '^gene_list_path:' "$temp_config" || printf '\ngene_list_path: "%s"\n' "$gene_list_path" >> "$temp_config"
+  grep -q '^run_name:' "$temp_config" || printf 'run_name: "%s"\n' "$run_name" >> "$temp_config"
 
   printf '%s\n' "$temp_config"
 }
