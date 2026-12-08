@@ -21,7 +21,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SKIP_MATURITY=${SKIP_MATURITY:-false}
-GES_RES=(--mem=64G --time=0-12:00:00)     # these files are ~65k cells: far below the script's 500G
+# 64G ran out of memory for Wang T2+3 (65k cells, ~2,100 genes per cell); GES_MEM=... to change
+GES_RES=(--mem="${GES_MEM:-200G}" --time=0-12:00:00)
 
 dep=()
 if [[ "$SKIP_MATURITY" != "true" ]]; then
