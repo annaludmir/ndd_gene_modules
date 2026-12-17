@@ -39,7 +39,11 @@ if [[ ! -d "$GENE_LIST_DIR" ]]; then
 fi
 
 TMP_CONFIG_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_CONFIG_DIR"' EXIT
+MANIFEST_FILE="$(mktemp)"
+trap 'rm -rf "$TMP_CONFIG_DIR" "$MANIFEST_FILE"' EXIT
+
+TODAY="$(date +%Y%m%d)"
+OUTPUT_ROOT="results/enrichment_results"
 
 create_temp_config() {
   local source_config="$1"
@@ -71,7 +75,7 @@ run_config() {
     run_name_base="${RUN_NAME_PREFIX} ${gene_list_stem}"
   fi
 
-  run_name="${run_name_base} ${scope_label}"
+  run_name="${run_name_base} ${scope_label} v2"   # "v2": not the folders of the V3 runs of the same day
   temp_config="$(create_temp_config "$base_config" "$gene_list_path" "$run_name")"
 
   echo "Running enrichment for config: $base_config"
@@ -81,6 +85,20 @@ run_config() {
 
   mamba run -p /miridan-data/annaludmir/conda-envs/jupyter-scanpy_new \
     python -u "$PIPELINE_SCRIPT" "$temp_config"
+
+  # Record every run dir the pipeline just created (name follows the pattern
+  #   "{run_name}_threshold_{min_ges_score_threshold}_{YYYYMMDD}")
+  # so build_batch_summary.py can find them at the end.
+  shopt -s nullglob
+  # any date from the job's start on: a run that starts after midnight is
+  # named with the next day's date
+  for d in "$OUTPUT_ROOT/${run_name}_threshold_"*_20[0-9][0-9][0-1][0-9][0-3][0-9]; do
+    # (an if, not &&: a false test as the last command would end the job under set -e)
+    if [[ -d "$d" && "${d##*_}" -ge "$TODAY" ]]; then
+      printf '%s\n' "$d" >> "$MANIFEST_FILE"
+    fi
+  done
+  shopt -u nullglob
 }
 
 shopt -s nullglob
@@ -110,3 +128,27 @@ done
 
 echo
 echo "Completed all enrichment runs for directory: $GENE_LIST_DIR"
+
+# --- Batch summary CSV ----------------------------------------------------
+if [[ -s "$MANIFEST_FILE" ]]; then
+  input_dir_stem="$(basename "$GENE_LIST_DIR")"
+  if [[ -n "$RUN_NAME_PREFIX" ]]; then
+    suffix="${RUN_NAME_PREFIX// /_}_v2"
+  else
+    suffix="${input_dir_stem}_v2"
+  fi
+  SUMMARY_CSV="${OUTPUT_ROOT}/batch_summary_${TODAY}_${suffix}.csv"
+
+  mapfile -t run_dirs < "$MANIFEST_FILE"
+  echo
+  echo "Building batch summary CSV → $SUMMARY_CSV"
+  echo "  (${#run_dirs[@]} run dirs collected)"
+
+  mamba run -p /miridan-data/annaludmir/conda-envs/jupyter-scanpy_new \
+    python -u modules/build_batch_summary.py \
+      --run-dirs "${run_dirs[@]}" \
+      --output-csv "$SUMMARY_CSV"
+else
+  echo
+  echo "[warn] No run dirs were recorded — skipping batch summary."
+fi

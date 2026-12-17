@@ -90,8 +90,13 @@ run_config() {
   #   "{run_name}_threshold_{min_ges_score_threshold}_{YYYYMMDD}")
   # so build_batch_summary.py can find them at the end.
   shopt -s nullglob
-  for d in "$OUTPUT_ROOT/${run_name}_threshold_"*_"${TODAY}"; do
-    [[ -d "$d" ]] && printf '%s\n' "$d" >> "$MANIFEST_FILE"
+  # any date from the job's start on: a run that starts after midnight is
+  # named with the next day's date
+  for d in "$OUTPUT_ROOT/${run_name}_threshold_"*_20[0-9][0-9][0-1][0-9][0-3][0-9]; do
+    # (an if, not &&: a false test as the last command would end the job under set -e)
+    if [[ -d "$d" && "${d##*_}" -ge "$TODAY" ]]; then
+      printf '%s\n' "$d" >> "$MANIFEST_FILE"
+    fi
   done
   shopt -u nullglob
 }
