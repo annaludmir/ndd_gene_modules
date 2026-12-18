@@ -93,6 +93,19 @@ def load_scoped(items: list[str]) -> pd.DataFrame:
             ends = [f"{l} {scope.strip()}" for l in d["_list"]]
             keep = [r.endswith(e) or r.endswith(e + " v2") for r, e in zip(rn, ends)]
             d = d[keep]
+        # the same run more than once in one summary (e.g. built from the run
+        # folders of two days): keep the newest, by the date in its folder name
+        key = ["_list", "column_condition_title", "column_condition_value"]
+        if d.duplicated(key).any():
+            src = d.get("enrichment_config_path", pd.Series("", index=d.index)).astype(str)
+            d = d.assign(_date=src.str.extract(r"_threshold_[^/]*_(\d{8})(?:/|$)")[0].fillna(""))
+            n0 = len(d)
+            d = d.sort_values("_date", kind="stable").drop_duplicates(key, keep="last")
+            runs = d.loc[:, "_date"].value_counts().to_dict()
+            print(f"  [warning] {path}{' [' + scope + ']' if scope else ''}: {n0 - len(d)} rows "
+                  f"of the same gene list x condition more than once; kept the newest run "
+                  f"(run dates kept: {runs})")
+            d = d.drop(columns="_date")
         d["_summary"] = label
         print(f"  {path}{' [' + scope + ']' if scope else ''}: {len(d):,} rows, "
               f"{d['_list'].nunique()} gene lists -> {label}")
