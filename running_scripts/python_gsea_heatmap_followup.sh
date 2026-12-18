@@ -27,13 +27,26 @@ cd /miridan-data/annaludmir/ndd_gene_modules
 D=results/enrichment_results
 
 # Block order in the follow-up heatmaps = this order; =Label under each block.
-SUMMARIES=(
-  "$D/batch_summary_20261115_final_genes_to_run_on_cortex.csv=Cortex V3"
-  "$D/batch_summary_20261115_final_genes_to_run_on_cortex_v2.csv=Cortex V2"
-  "$D/batch_summary_20261101_core_cortex_cell_phase.csv=CellPhase V3"
-  "$D/batch_summary_20261101_core_cortex_cell_phase_v2.csv=CellPhase V2"
-  "$D/batch_summary_20261115_final_genes_to_run_on_all_layers.csv=All V3"
-  "$D/batch_summary_20261115_final_genes_to_run_on_all_layers_v2.csv=All V2"
+# The folder scripts' summaries hold every scope (Cortex, Cell Phase, All Layers,
+# All Layers Cell Phase): path::<scope>=Label keeps one. Entries may share a label
+# (final_genes_to_run_on and ID_SYNDD: the same runs, other gene lists).
+V3=("$D/batch_summary_20261217_final_genes_to_run_on.csv" "$D/batch_summary_20261217_ID_SYNDD.csv")
+V2=("$D/batch_summary_20261217_final_genes_to_run_on_v2.csv" "$D/batch_summary_20261217_ID_SYNDD_v2.csv")
+scoped() {   # scoped <scope> <label> <files...>
+  local scope="$1" label="$2"; shift 2
+  for f in "$@"; do printf '%s\n' "$f::$scope=$label"; done
+}
+
+SUMMARIES=()
+while IFS= read -r x; do SUMMARIES+=("$x"); done < <(
+  scoped "Cortex"     "Cortex V3"    "${V3[@]}"
+  scoped "Cortex"     "Cortex V2"    "${V2[@]}"
+  scoped "Cell Phase" "CellPhase V3" "${V3[@]}"
+  scoped "Cell Phase" "CellPhase V2" "${V2[@]}"
+  scoped "All Layers" "All V3"       "${V3[@]}"
+  scoped "All Layers" "All V2"       "${V2[@]}"
+)
+SUMMARIES+=(
   "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
   "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
   "$D/lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"

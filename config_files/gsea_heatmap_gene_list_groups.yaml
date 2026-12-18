@@ -3,6 +3,8 @@
 #
 # <group>:
 #   - <gene list file name, without .csv>[=<label shown in the figures>]
+#   - re:<regex>     every gene list whose name matches, alphabetically
+# A gene list may be in several groups (its figures are then in each group's folder).
 #
 # Gene lists in no group are left out (e.g. BP_GWAS_H3_annotation).
 
@@ -42,3 +44,15 @@ Others:
   - PD
   - RTE
   - VBI
+
+ID_SYNDD:
+  - re:^ID_SYNDD
+
+ID_SYNDD_main:
+  - ID_SYNDD_Intellectual_disability=Intellectual disability
+  - ID_SYNDD_Borderline=Borderline
+  - ID_SYNDD_Mild=Mild
+  - ID_SYNDD_Moderate=Moderate
+  - ID_SYNDD_Severe=Severe
+  - ID_SYNDD_Profound=Profound
+  - ID_SYNDD_Progressive=Progressive

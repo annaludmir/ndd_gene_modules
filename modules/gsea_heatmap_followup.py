@@ -23,10 +23,15 @@ Significant: FDR_qval_BH < --sig-q (0.05) and NES > --sig-nes (1.5), i.e. the
 positive side of the batch summaries' is_significant.
 
 Inputs:
-  --batch-summaries   every summary, each =Label, in the order of the columns
+  --batch-summaries   every summary, each path[::scope]=Label, in the order of
+                      the columns. ::scope keeps only the runs of that scope of a
+                      folder script's summary (Cortex, Cell Phase, All Layers,
+                      All Layers Cell Phase; "... v2" runs included); entries
+                      may share a label (e.g. final_genes and ID_SYNDD files)
   --primary           the labels of the primary summaries (step 1)
   --gene-list-groups  optional YAML: group -> gene lists (file name, optional
-                      =Label), e.g. config_files/gsea_heatmap_gene_list_groups.yaml
+                      =Label, or re:<regex> for every matching list), e.g.
+                      config_files/gsea_heatmap_gene_list_groups.yaml
   --columns           optional: only these columns, in this order
   --substitutes       optional YAML, e.g. config_files/gsea_heatmap_substitutes.yaml
 
@@ -55,7 +60,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from gsea_heatmap import load, plot, split_label, stem
+from gsea_heatmap import plot, split_label, stem
 
 DATASET = "Dataset"          # the single column block of the follow-up figures
 
@@ -71,6 +76,41 @@ def gene_count(df: pd.DataFrame) -> dict:
     return n.groupby(df["_list"]).first().dropna().astype(int).to_dict()
 
 
+def load_scoped(items: list[str]) -> pd.DataFrame:
+    """Batch summaries, each path[::scope]=Label. With ::scope only the runs of
+    that scope: run_name ending in "<gene list> <scope>" (or "... <scope> v2"),
+    as the folder scripts name them, e.g. "autism_strong All Layers v2"; so
+    "Cell Phase" is not "All Layers Cell Phase". Several entries may share a
+    label (e.g. two folders of gene lists of the same run)."""
+    frames = []
+    for item in items:
+        path, label = split_label(item)
+        path, _, scope = path.partition("::")
+        d = pd.read_csv(path)
+        d["_list"] = d["gene_list_file_name"].map(stem)
+        if scope:
+            rn = d["run_name"].astype(str).str.strip()
+            ends = [f"{l} {scope.strip()}" for l in d["_list"]]
+            keep = [r.endswith(e) or r.endswith(e + " v2") for r, e in zip(rn, ends)]
+            d = d[keep]
+        d["_summary"] = label
+        print(f"  {path}{' [' + scope + ']' if scope else ''}: {len(d):,} rows, "
+              f"{d['_list'].nunique()} gene lists -> {label}")
+        if d.empty:
+            print(f"  [warning] no rows for {item}")
+        frames.append(d)
+    df = pd.concat(frames, ignore_index=True)
+    df["column_condition_title"] = df["column_condition_title"].astype(str)
+    df["column_condition_value"] = df["column_condition_value"].astype(str)
+    dup = df.duplicated(["_summary", "_list", "column_condition_title", "column_condition_value"])
+    if dup.any():
+        ex = df[dup].iloc[0]
+        raise ValueError(f"{ex['_summary']}: {ex['_list']} / {ex['column_condition_title']}: "
+                         f"{ex['column_condition_value']} more than once; give each file a "
+                         "::scope (e.g. ::Cortex) or separate labels")
+    return df
+
+
 def read_groups(path: str | None, all_lists: list[str]) -> tuple[dict, dict]:
     """group -> gene lists (in order), and gene list -> label."""
     if not path:
@@ -81,6 +121,12 @@ def read_groups(path: str | None, all_lists: list[str]) -> tuple[dict, dict]:
         keep = []
         for it in items or []:
             name, lab = split_label(str(it))
+            if name.startswith("re:"):               # every gene list matching a regex
+                hits = [l for l in all_lists if re.search(name[3:], l)]
+                if not hits:
+                    missing.append(name)
+                keep += [l for l in hits if l not in keep]
+                continue
             name = stem(name)
             if lab:
                 names[name] = lab
@@ -120,10 +166,11 @@ def main():
     labels = [split_label(s)[1] for s in args.batch_summaries]
     if any(l is None for l in labels):
         ap.error("every --batch-summaries entry needs =Label")
+    labels = list(dict.fromkeys(labels))            # entries may share a label
     missing = [p for p in args.primary if p not in labels]
     if missing:
         ap.error(f"--primary labels not in --batch-summaries: {missing}")
-    df = load(args.batch_summaries)
+    df = load_scoped(args.batch_summaries)
     df["_sub"] = df["_summary"]                       # always one block per summary
     df["NES"] = pd.to_numeric(df["NES"], errors="coerce")
     df["FDR_qval_BH"] = pd.to_numeric(df["FDR_qval_BH"], errors="coerce")
@@ -163,7 +210,7 @@ def main():
                     blocks.append((t, s, conds))
             if blocks:
                 plot(df, [(l, row_label(l)) for l in lists], blocks, args.nes_cutoff,
-                     args.trend_q, args.vmax, f"{grp}: {t} ({' and '.join(args.primary)})",
+                     args.trend_q, args.vmax, f"{grp}: {t} ({' and '.join(b[1] for b in blocks)})",
                      out / "primary" / safe(grp) / f"primary_{safe(grp)}_{safe(t)}.png")
 
     # 2. significant results of the primary summaries
