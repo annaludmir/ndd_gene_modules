@@ -50,9 +50,9 @@ ID_SYNDD:
 
 ID_SYNDD_main:
   - ID_SYNDD_Intellectual_disability=Intellectual disability
-  - ID_SYNDD_Borderline=Borderline
-  - ID_SYNDD_Mild=Mild
-  - ID_SYNDD_Moderate=Moderate
-  - ID_SYNDD_Severe=Severe
-  - ID_SYNDD_Profound=Profound
+  - ID_SYNDD_Borderline_intellectual_disability=Borderline
+  - ID_SYNDD_Mild_intellectual_disability=Mild
+  - ID_SYNDD_Moderate_intellectual_disability=Moderate
+  - ID_SYNDD_Severe_intellectual_disability=Severe
+  - ID_SYNDD_Profound_intellectual_disability=Profound
   - ID_SYNDD_Progressive=Progressive
