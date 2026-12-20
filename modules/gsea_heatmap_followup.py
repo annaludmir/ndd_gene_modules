@@ -36,6 +36,8 @@ Inputs:
   --substitutes       optional YAML, e.g. config_files/gsea_heatmap_substitutes.yaml
   --followup-exclude  summary labels in the primary figures only (e.g. 'All V3'
                       'All V2'): not in the follow-up, nor making its rows
+  --followup-exclude-columns  columns in the primary figures only (e.g.
+                      Proliferation_CellCycle)
   --followup-separate columns whose follow-up rows get their own figure,
                       followup_<gene list>_<Column>.png (e.g. CellCyclePhase).
                       Each follow-up figure shows only the datasets with data
@@ -182,6 +184,9 @@ def main():
                     help="Summary labels left out of the follow-up figures (still in the "
                          "primary ones), e.g. 'All V3' 'All V2'; their significant results "
                          "do not make follow-up rows either.")
+    ap.add_argument("--followup-exclude-columns", nargs="+", default=[],
+                    help="Columns left out of the follow-up figures (still in the primary "
+                         "ones), e.g. Proliferation_CellCycle.")
     ap.add_argument("--followup-separate", nargs="+", default=[],
                     help="Columns whose follow-up rows get a figure of their own "
                          "(followup_<list>_<Column>.png), e.g. CellCyclePhase.")
@@ -261,7 +266,8 @@ def main():
     #    (but --followup-exclude), --followup-separate columns in figures of their own
     fu_labels = [s for s in labels if s not in args.followup_exclude]
     fu_primary = [s for s in args.primary if s not in args.followup_exclude]
-    fu_sig = sig[sig["_summary"].isin(fu_primary)]
+    fu_sig = sig[sig["_summary"].isin(fu_primary)
+                 & ~sig["column_condition_title"].isin(args.followup_exclude_columns)]
     print(f"\nFollow-up: significant in {' / '.join(fu_primary)}; datasets {', '.join(fu_labels)}")
 
     def followup_figure(l, conds, grp, suffix):

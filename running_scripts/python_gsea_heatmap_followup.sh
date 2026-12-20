@@ -64,6 +64,7 @@ ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "
       --gene-list-groups config_files/gsea_heatmap_gene_list_groups.yaml
       --followup-exclude "All V3" "All V2"          # all layers: primary figures only
       --followup-separate CellCyclePhase             # its own follow-up figure
+      --followup-exclude-columns Proliferation_CellCycle   # primary figures only
       --output-dir results/additional_analyses/gsea_heatmap_followup)
 [[ ${#COLUMNS[@]}    -gt 0 ]] && ARGS+=(--columns "${COLUMNS[@]}")
 # ARGS+=(--sig-q 0.05 --sig-nes 1.5)
