@@ -48,8 +48,11 @@ while IFS= read -r x; do SUMMARIES+=("$x"); done < <(
 )
 SUMMARIES+=(
   "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
+  "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261217_ID_SYNDD_wang_et_al_first_tri.csv=Wang T1"
   "$D/lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"
+  "$D/lattke_et_al_first_tri_1110/batch_summary_20261217_ID_SYNDD_lattke_et_al_first_tri_1110.csv=Lattke T1"
   "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
+  "$D/wang_et_al_tri23_0610/batch_summary_20261217_ID_SYNDD_wang_et_al_tri23.csv=Wang T2+3"
 )
 printf 'Summary: %s\n' "${SUMMARIES[@]}"
 
