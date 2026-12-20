@@ -10,9 +10,8 @@ size and marks give the significance, from the BH-corrected FDR q
 (FDR_qval_BH) of the batch summary:
   black border             NES > --nes-cutoff (positive only) and q < 0.01
   ** / *                   q < 0.01 / q < 0.05
-  large                    q < --trend-q (default 0.25, the usual GSEA
-                           exploratory cutoff)
-  small                    q >= --trend-q
+  large                    q < 0.05
+  small                    q >= 0.05
   empty                    gene list not tested in that condition
 Colour scale: NES -3 .. 3 by default (--vmax), values beyond it at the end colour.
 
@@ -97,7 +96,7 @@ def load(summaries: list[str]) -> pd.DataFrame:
 
 def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
          groups: list[tuple[str, str, list[str]]],
-         nes_cutoff: float, trend_q: float, vmax: float, title: str | None,
+         nes_cutoff: float, vmax: float, title: str | None,
          out: Path, marks: set | None = None, note: str | None = None) -> None:
     """groups: (column title, summary label or "", conditions), blocks of one
     column title next to each other. marks: (list, column title, summary label,
@@ -133,7 +132,7 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                     continue
                 sig_q = pd.notna(q) and q < 0.05
                 strong = pd.notna(q) and q < 0.01 and nes > nes_cutoff
-                big = pd.notna(q) and q < trend_q
+                big = sig_q
                 side = BIG if big else SMALL
                 off = (1 - side) / 2
                 ax.add_patch(Rectangle((cx + off, r + off), side, side,
@@ -162,8 +161,7 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
     legend = [(f"NES > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, "**"),
               ("FDR < 0.01", BIG, "#9a9a9a", 0.6, "**"),
               ("FDR < 0.05", BIG, "#9a9a9a", 0.6, "*"),
-              (f"FDR < {trend_q:g}", BIG, "#9a9a9a", 0.6, ""),
-              (f"FDR \u2265 {trend_q:g}", SMALL, "#9a9a9a", 0.6, "")]
+              ("FDR \u2265 0.05", SMALL, "#9a9a9a", 0.6, "")]
     for k, (txt, side, ec, lw, star) in enumerate(legend):
         y = 1.6 + k * 1.1
         off = (1 - side) / 2
@@ -244,8 +242,6 @@ def main():
     ap.add_argument("--nes-cutoff", type=float, default=1.5,
                     help="NES above which (positive only, with FDR q < 0.01) the square gets a black border. "
                          "Default 1.5.")
-    ap.add_argument("--trend-q", type=float, default=0.25,
-                    help="FDR q below which the square is large (no star). Default 0.25.")
     ap.add_argument("--vmax", type=float, default=3.0,
                     help="Colour scale limit (symmetric): NES -vmax .. vmax. Default 3; "
                          "0 = max |NES|, rounded up.")
@@ -311,12 +307,12 @@ def main():
     print(f"  {len(rows)} gene lists x {sum(len(c) for _, _, c in groups)} conditions "
           f"in {len(titles)} columns ({len(groups)} blocks)")
     out = Path(args.output)
-    plot(df, rows, groups, args.nes_cutoff, args.trend_q, vmax, args.title, out)
+    plot(df, rows, groups, args.nes_cutoff, vmax, args.title, out)
     # one file per column as well, same colour scale so they compare
     if len(titles) > 1:
         for t in titles:
             safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in t)
-            plot(df, rows, [g for g in groups if g[0] == t], args.nes_cutoff, args.trend_q,
+            plot(df, rows, [g for g in groups if g[0] == t], args.nes_cutoff,
                  vmax, f"{args.title}: {t}" if args.title else None,
                  out.with_name(f"{out.stem}_{safe}{out.suffix}"))
 

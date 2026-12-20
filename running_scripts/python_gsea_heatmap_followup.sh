@@ -48,8 +48,8 @@ while IFS= read -r x; do SUMMARIES+=("$x"); done < <(
 )
 SUMMARIES+=(
   "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
-  "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
   "$D/lattke_et_al_first_tri_1110/batch_summary_20261208_final_genes_to_run_on_lattke_et_al_first_tri_1110.csv=Lattke T1"
+  "$D/wang_et_al_tri23_0610/batch_summary_20261208_final_genes_to_run_on_wang_et_al_tri23.csv=Wang T2+3"
 )
 printf 'Summary: %s\n' "${SUMMARIES[@]}"
 
@@ -62,6 +62,8 @@ COLUMNS=(
 ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "All V3"
       --substitutes config_files/gsea_heatmap_substitutes.yaml
       --gene-list-groups config_files/gsea_heatmap_gene_list_groups.yaml
+      --followup-exclude "All V3" "All V2"          # all layers: primary figures only
+      --followup-separate CellCyclePhase             # its own follow-up figure
       --output-dir results/additional_analyses/gsea_heatmap_followup)
 [[ ${#COLUMNS[@]}    -gt 0 ]] && ARGS+=(--columns "${COLUMNS[@]}")
 # ARGS+=(--sig-q 0.05 --sig-nes 1.5)

@@ -34,6 +34,12 @@ Inputs:
                       config_files/gsea_heatmap_gene_list_groups.yaml
   --columns           optional: only these columns, in this order
   --substitutes       optional YAML, e.g. config_files/gsea_heatmap_substitutes.yaml
+  --followup-exclude  summary labels in the primary figures only (e.g. 'All V3'
+                      'All V2'): not in the follow-up, nor making its rows
+  --followup-separate columns whose follow-up rows get their own figure,
+                      followup_<gene list>_<Column>.png (e.g. CellCyclePhase).
+                      Each follow-up figure shows only the datasets with data
+                      for its rows.
 
 Outputs (--output-dir): the figures above (+ .pdf, .svg), significant_primary.csv
 (the significant results of step 1) and substitutes_used.csv.
@@ -167,12 +173,18 @@ def main():
     ap.add_argument("--sig-nes", type=float, default=1.5)
     ap.add_argument("--nes-cutoff", type=float, default=1.5,
                     help="Black border: NES above this and FDR < 0.01 (as gsea_heatmap.py).")
-    ap.add_argument("--trend-q", type=float, default=0.25)
     ap.add_argument("--vmax", type=float, default=3.0)
     ap.add_argument("--substitutes", default=None,
                     help="YAML: per summary label, column, condition -> 'column: condition' "
                          "shown instead when the summary lacks it (e.g. "
                          "config_files/gsea_heatmap_substitutes.yaml).")
+    ap.add_argument("--followup-exclude", nargs="+", default=[],
+                    help="Summary labels left out of the follow-up figures (still in the "
+                         "primary ones), e.g. 'All V3' 'All V2'; their significant results "
+                         "do not make follow-up rows either.")
+    ap.add_argument("--followup-separate", nargs="+", default=[],
+                    help="Columns whose follow-up rows get a figure of their own "
+                         "(followup_<list>_<Column>.png), e.g. CellCyclePhase.")
     ap.add_argument("--output-dir", required=True)
     args = ap.parse_args()
 
@@ -223,7 +235,7 @@ def main():
                     blocks.append((t, s, conds))
             if blocks:
                 plot(df, [(l, row_label(l)) for l in lists], blocks, args.nes_cutoff,
-                     args.trend_q, args.vmax, f"{grp}: {t} ({' and '.join(b[1] for b in blocks)})",
+                     args.vmax, f"{grp}: {t} ({' and '.join(b[1] for b in blocks)})",
                      out / "primary" / safe(grp) / f"primary_{safe(grp)}_{safe(t)}.png")
 
     # 2. significant results of the primary summaries
@@ -246,46 +258,64 @@ def main():
     used = []
 
     # 3. follow-up: per gene list, its significant conditions x every summary
+    #    (but --followup-exclude), --followup-separate columns in figures of their own
+    fu_labels = [s for s in labels if s not in args.followup_exclude]
+    fu_primary = [s for s in args.primary if s not in args.followup_exclude]
+    fu_sig = sig[sig["_summary"].isin(fu_primary)]
+    print(f"\nFollow-up: significant in {' / '.join(fu_primary)}; datasets {', '.join(fu_labels)}")
+
+    def followup_figure(l, conds, grp, suffix):
+        recs, marks, notes = [], set(), {}
+        for t, c in conds:
+            key = f"{t}\u241f{c}"
+            for s in fu_labels:
+                src = (t, c)
+                if (s, t, c) not in have:          # the dataset lacks the condition
+                    spec = subs.get(s, {}).get(t, {}).get(c)
+                    if not spec:
+                        continue
+                    src = tuple(x.strip() for x in spec.split(":", 1))
+                    if (l, s) + src not in idx.index:
+                        print(f"  {l}: substitute {src[0]}: {src[1]} for {t}: {c} not in {s}")
+                        continue
+                    marks.add((key, DATASET, "", s))
+                    notes.setdefault(s, []).append(f"{t} {c} = {src[0]} {src[1]}")
+                    used.append({"gene_list": l, "column": t, "condition": c, "summary": s,
+                                 "substitute_column": src[0], "substitute_condition": src[1]})
+                if (l, s) + src not in idx.index:
+                    continue
+                r = idx.loc[(l, s) + src]
+                recs.append({"_list": key, "column_condition_title": DATASET, "_sub": "",
+                             "column_condition_value": s, "NES": r["NES"],
+                             "FDR_qval_BH": r["FDR_qval_BH"]})
+        # datasets with none of these conditions (e.g. the cortex run for the
+        # CellCyclePhase rows) are left out of this figure
+        shown = [s for s in fu_labels if any(r["column_condition_value"] == s for r in recs)]
+        note = ("\n".join(["\u2020 substitute (the dataset has no such condition):"]
+                          + [f"   {s}: {'; '.join(v)}" for s, v in notes.items()])
+                if notes else None)
+        print(f"  {grp} / {l}{' ' + suffix if suffix else ''}: {len(conds)} significant "
+              f"conditions, datasets {', '.join(shown)}"
+              + (f", substitutes in {', '.join(notes)}" if notes else ""))
+        name = safe(names.get(l, l)) + (f"_{safe(suffix)}" if suffix else "")
+        plot(pd.DataFrame(recs), [(f"{t}\u241f{c}", f"{t}: {c}") for t, c in conds],
+             [(DATASET, "", shown)], args.nes_cutoff, args.vmax,
+             f"{row_label(l).replace(chr(10), ' ')}{': ' + suffix if suffix else ''}",
+             out / "followup" / safe(grp) / f"followup_{name}.png", marks=marks, note=note)
+
     for grp, lists in groups_of.items():
-        for l in [l for l in lists if l in set(sig["_list"])]:
-            sl = sig[sig["_list"] == l]
+        for l in [l for l in lists if l in set(fu_sig["_list"])]:
+            sl = fu_sig[fu_sig["_list"] == l]
             conds = [(t, c) for t in col_order for c in cond_order[t]
                      if ((sl["column_condition_title"] == t)
                          & (sl["column_condition_value"] == c)).any()]
-            recs, marks, notes = [], set(), {}
-            for t, c in conds:
-                key = f"{t}␟{c}"
-                for s in labels:
-                    src = (t, c)
-                    if (s, t, c) not in have:          # the dataset lacks the condition
-                        spec = subs.get(s, {}).get(t, {}).get(c)
-                        if not spec:
-                            continue
-                        src = tuple(x.strip() for x in spec.split(":", 1))
-                        if (l, s) + src not in idx.index:
-                            print(f"  {l}: substitute {src[0]}: {src[1]} for {t}: {c} not in {s}")
-                            continue
-                        marks.add((key, DATASET, "", s))
-                        notes.setdefault(s, []).append(f"{t} {c} = {src[0]} {src[1]}")
-                        used.append({"gene_list": l, "column": t, "condition": c, "summary": s,
-                                     "substitute_column": src[0], "substitute_condition": src[1]})
-                    if (l, s) + src not in idx.index:
-                        continue
-                    r = idx.loc[(l, s) + src]
-                    recs.append({"_list": key, "column_condition_title": DATASET, "_sub": "",
-                                 "column_condition_value": s, "NES": r["NES"],
-                                 "FDR_qval_BH": r["FDR_qval_BH"]})
-            note = ("\n".join(["† substitute (the dataset has no such condition):"]
-                              + [f"   {s}: {'; '.join(v)}" for s, v in notes.items()])
-                    if notes else None)
-            print(f"  {grp} / {l}: {len(conds)} significant conditions"
-                  + (f", substitutes in {', '.join(notes)}" if notes else ""))
-            plot(pd.DataFrame(recs), [(f"{t}␟{c}", f"{t}: {c}") for t, c in conds],
-                 [(DATASET, "", labels)], args.nes_cutoff, args.trend_q, args.vmax,
-                 f"{row_label(l).replace(chr(10), ' ')}: significant in "
-                 f"{' / '.join(args.primary)}, in every dataset",
-                 out / "followup" / safe(grp) / f"followup_{safe(names.get(l, l))}.png",
-                 marks=marks, note=note)
+            main_conds = [x for x in conds if x[0] not in args.followup_separate]
+            if main_conds:
+                followup_figure(l, main_conds, grp, "")
+            for t in args.followup_separate:
+                sep = [x for x in conds if x[0] == t]
+                if sep:
+                    followup_figure(l, sep, grp, t)
     if used:
         pd.DataFrame(used).to_csv(out / "substitutes_used.csv", index=False)
 

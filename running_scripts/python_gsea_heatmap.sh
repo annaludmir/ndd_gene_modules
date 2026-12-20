@@ -53,7 +53,7 @@ OUTPUT="results/additional_analyses/gsea_heatmap/gsea_heatmap.png"
 ARGS=(--batch-summaries "${BATCH_SUMMARIES[@]}" --output "$OUTPUT")
 [[ ${#GENE_LISTS[@]} -gt 0 ]] && ARGS+=(--gene-lists "${GENE_LISTS[@]}")
 [[ ${#COLUMNS[@]}    -gt 0 ]] && ARGS+=(--columns "${COLUMNS[@]}")
-# ARGS+=(--nes-cutoff 1.5 --trend-q 0.25 --vmax 3 --title "My title")
+# ARGS+=(--nes-cutoff 1.5 --vmax 3 --title "My title")
 
 mamba run -p /miridan-data/annaludmir/conda-envs/jupyter-scanpy_new \
   python -u modules/gsea_heatmap.py "${ARGS[@]}"
