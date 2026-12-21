@@ -45,6 +45,8 @@ while IFS= read -r x; do SUMMARIES+=("$x"); done < <(
   scoped "Cell Phase" "CellPhase V2" "${V2[@]}"
   scoped "All Layers" "All V3"       "${V3[@]}"
   scoped "All Layers" "All V2"       "${V2[@]}"
+  scoped "All Layers Cell Phase" "All CellPhase V3" "${V3[@]}"
+  scoped "All Layers Cell Phase" "All CellPhase V2" "${V2[@]}"
 )
 SUMMARIES+=(
   "$D/wang_et_al_first_tri_0610/kim_et_al_2024/batch_summary_20261208_final_genes_to_run_on_wang_et_al_first_tri.csv=Wang T1"
@@ -62,7 +64,7 @@ COLUMNS=(
 
 # Substitutes where a dataset lacks a column / condition (keyed by the labels above,
 # e.g. Wang T2+3 has no CellClass: its Subclass instead); marked with a dagger.
-ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "All V3"
+ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "All V3" "All CellPhase V3"
       --substitutes config_files/gsea_heatmap_substitutes.yaml
       --gene-list-groups config_files/gsea_heatmap_gene_list_groups.yaml
       --followup-exclude "All V3" "All V2"          # all layers: primary figures only

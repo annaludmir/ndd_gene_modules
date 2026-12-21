@@ -101,16 +101,25 @@ run_config() {
   shopt -u nullglob
 }
 
-shopt -s nullglob
-csv_files=("$GENE_LIST_DIR"/*.csv)
-shopt -u nullglob
+# Recursive, sorted (subfolders included, e.g. final_genes_to_run_on/kim_et_al_2024/).
+# index.csv files describe the lists (ai-adata-miner script 29); they aren't gene lists.
+mapfile -t csv_files < <(find "$GENE_LIST_DIR" -type f -name '*.csv' ! -name 'index.csv' | sort)
 
 if [[ ${#csv_files[@]} -eq 0 ]]; then
-  echo "Error: no CSV files found in directory: $GENE_LIST_DIR"
+  echo "Error: no CSV files found under directory: $GENE_LIST_DIR"
   exit 1
 fi
 
-echo "Found ${#csv_files[@]} gene list CSV files in: $GENE_LIST_DIR"
+# Run names use the file name only ("<list> Cortex", as the heatmap scripts expect),
+# so the same file name in two subfolders would give two runs of one name.
+dups="$(for f in "${csv_files[@]}"; do basename "$f"; done | sort | uniq -d)"
+if [[ -n "$dups" ]]; then
+  echo "Error: the same gene list file name in more than one subfolder:"
+  printf '%s\n' "$dups" | sed 's/^/  /'
+  exit 1
+fi
+
+echo "Found ${#csv_files[@]} gene list CSV files under: $GENE_LIST_DIR"
 
 for gene_list_path in "${csv_files[@]}"; do
   gene_list_filename="$(basename "$gene_list_path")"
