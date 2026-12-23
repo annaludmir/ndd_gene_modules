@@ -42,9 +42,21 @@ Inputs:
                       followup_<gene list>_<Column>.png (e.g. CellCyclePhase).
                       Each follow-up figure shows only the datasets with data
                       for its rows.
+  --opposite-from     labels of the other datasets (e.g. 'Wang T1' 'Lattke T1'
+                      'Wang T2+3'): step 3.
+
+3. opposite/<group>/opposite_<gene list>.png, the other way round: one per gene
+   list with a significant result in an --opposite-from dataset, a row per such
+   column: condition, the same datasets as in step 2. A row is named as in our
+   data where it can be: the same column: condition, or the one whose substitute
+   it is (e.g. Lattke InhibitoryGroup: IN_SST -> InhibitorySubtype: MGE); else
+   by the dataset's own name (our datasets then have no cell there). Rows in
+   --followup-exclude-columns are left out, --followup-separate ones get a
+   figure of their own, as in step 2.
 
 Outputs (--output-dir): the figures above (+ .pdf, .svg), significant_primary.csv
-(the significant results of step 1) and substitutes_used.csv.
+(the significant results of step 1), significant_opposite.csv (of step 3,
+with the row each result is shown in) and substitutes_used.csv.
 
 Usage:
   python modules/gsea_heatmap_followup.py \
@@ -190,6 +202,10 @@ def main():
     ap.add_argument("--followup-separate", nargs="+", default=[],
                     help="Columns whose follow-up rows get a figure of their own "
                          "(followup_<list>_<Column>.png), e.g. CellCyclePhase.")
+    ap.add_argument("--opposite-from", nargs="+", default=[],
+                    help="Labels of the other datasets (e.g. 'Wang T1' 'Lattke T1' 'Wang T2+3'): "
+                         "opposite/<group>/: per gene list, their significant results in "
+                         "every follow-up dataset.")
     ap.add_argument("--output-dir", required=True)
     args = ap.parse_args()
 
@@ -200,6 +216,9 @@ def main():
     missing = [p for p in args.primary if p not in labels]
     if missing:
         ap.error(f"--primary labels not in --batch-summaries: {missing}")
+    missing = [p for p in args.opposite_from if p not in labels]
+    if missing:
+        ap.error(f"--opposite-from labels not in --batch-summaries: {missing}")
     df = load_scoped(args.batch_summaries)
     df["_sub"] = df["_summary"]                       # always one block per summary
     df["NES"] = pd.to_numeric(df["NES"], errors="coerce")
@@ -270,7 +289,7 @@ def main():
                  & ~sig["column_condition_title"].isin(args.followup_exclude_columns)]
     print(f"\nFollow-up: significant in {' / '.join(fu_primary)}; datasets {', '.join(fu_labels)}")
 
-    def followup_figure(l, conds, grp, suffix):
+    def followup_figure(l, conds, grp, suffix, kind="followup"):
         recs, marks, notes = [], set(), {}
         for t, c in conds:
             key = f"{t}\u241f{c}"
@@ -300,14 +319,14 @@ def main():
         note = ("\n".join(["\u2020 substitute (the dataset has no such condition):"]
                           + [f"   {s}: {'; '.join(v)}" for s, v in notes.items()])
                 if notes else None)
-        print(f"  {grp} / {l}{' ' + suffix if suffix else ''}: {len(conds)} significant "
+        print(f"  {kind}: {grp} / {l}{' ' + suffix if suffix else ''}: {len(conds)} significant "
               f"conditions, datasets {', '.join(shown)}"
               + (f", substitutes in {', '.join(notes)}" if notes else ""))
         name = safe(names.get(l, l)) + (f"_{safe(suffix)}" if suffix else "")
         plot(pd.DataFrame(recs), [(f"{t}\u241f{c}", f"{t}: {c}") for t, c in conds],
              [(DATASET, "", shown)], args.nes_cutoff, args.vmax,
              f"{row_label(l).replace(chr(10), ' ')}{': ' + suffix if suffix else ''}",
-             out / "followup" / safe(grp) / f"followup_{name}.png", marks=marks, note=note)
+             out / kind / safe(grp) / f"{kind}_{name}.png", marks=marks, note=note)
 
     for grp, lists in groups_of.items():
         for l in [l for l in lists if l in set(fu_sig["_list"])]:
@@ -322,8 +341,66 @@ def main():
                 sep = [x for x in conds if x[0] == t]
                 if sep:
                     followup_figure(l, sep, grp, t)
+
+    # 4. opposite: per gene list, the significant results of the other datasets
+    #    (--opposite-from), shown in every follow-up dataset as in step 3
+    if args.opposite_from:
+        ours = [s for s in fu_labels if s not in args.opposite_from]
+        # (dataset, its column, its condition) -> our (column, condition) it substitutes
+        rev = {}
+        for s, cols in subs.items():
+            for t, m in cols.items():
+                for c, spec in m.items():
+                    src = tuple(x.strip() for x in spec.split(":", 1))
+                    rev.setdefault((s,) + src, []).append((t, c))
+        in_ours = lambda t, c: any((o, t, c) in have for o in ours)
+        pos = lambda t, c: (col_order.index(t) if t in col_order else len(col_order),
+                            cond_order.get(t, []).index(c) if c in cond_order.get(t, []) else 0)
+
+        osig = df[df["_summary"].isin(args.opposite_from)
+                  & (df["FDR_qval_BH"] < args.sig_q) & (df["NES"] > args.sig_nes)].copy()
+        shown_as = []
+        for s, t, c in zip(osig["_summary"], osig["column_condition_title"],
+                           osig["column_condition_value"]):
+            row = (t, c)
+            if not in_ours(t, c):
+                # (not into an excluded column: Lattke IN_SST is the substitute of
+                # both InhibitorySubtype and NeuronLineage MGE)
+                cands = sorted((x for x in rev.get((s, t, c), [])
+                                if in_ours(*x) and x[0] not in args.followup_exclude_columns),
+                               key=lambda x: pos(*x))
+                if cands:
+                    row = cands[0]
+            shown_as.append(row)
+        osig["_row_title"] = [r[0] for r in shown_as]
+        osig["_row_value"] = [r[1] for r in shown_as]
+        osig = osig[~osig["_row_title"].isin(args.followup_exclude_columns)]
+        osig[["_summary", "_list", "column_condition_title", "column_condition_value",
+              "_row_title", "_row_value", "NES", "FDR_qval_BH"]].rename(columns={
+            "_summary": "summary", "_list": "gene_list", "_row_title": "shown_as_column",
+            "_row_value": "shown_as_condition"}) \
+            .sort_values(["gene_list", "summary", "column_condition_title",
+                          "column_condition_value"]) \
+            .to_csv(out / "significant_opposite.csv", index=False)
+        print(f"\nOpposite: significant in {' / '.join(args.opposite_from)}: {len(osig)} results, "
+              f"{osig['_list'].nunique()} gene lists; datasets {', '.join(fu_labels)}")
+
+        for grp, lists in groups_of.items():
+            for l in [l for l in lists if l in set(osig["_list"])]:
+                sl = osig[osig["_list"] == l]
+                conds = sorted(dict.fromkeys(zip(sl["_row_title"], sl["_row_value"])),
+                               key=lambda x: pos(*x))
+                main_conds = [x for x in conds if x[0] not in args.followup_separate]
+                if main_conds:
+                    followup_figure(l, main_conds, grp, "", kind="opposite")
+                for t in args.followup_separate:
+                    sep = [x for x in conds if x[0] == t]
+                    if sep:
+                        followup_figure(l, sep, grp, t, kind="opposite")
+
     if used:
-        pd.DataFrame(used).to_csv(out / "substitutes_used.csv", index=False)
+        pd.DataFrame(used).drop_duplicates() \
+            .to_csv(out / "substitutes_used.csv", index=False)
 
 
 if __name__ == "__main__":

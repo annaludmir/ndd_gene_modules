@@ -15,6 +15,9 @@
 # 2. followup/<group>/: one heatmap per gene list with a significant result in 1.
 #    (FDR < 0.05, NES > 1.5): its significant column: conditions (rows) in V3, V2,
 #    Wang et al. T1 and T2+3 and Lattke et al. T1 (columns).
+# 3. opposite/<group>/: the other way round: one heatmap per gene list with a
+#    significant result in Wang T1, Lattke T1 or Wang T2+3: those conditions (rows)
+#    in every dataset, ours included.
 # See modules/gsea_heatmap_followup.py.
 # Outputs: results/additional_analyses/gsea_heatmap_followup/
 #
@@ -70,6 +73,8 @@ ARGS=(--batch-summaries "${SUMMARIES[@]}" --primary "Cortex V3" "CellPhase V3" "
       --followup-exclude "All V3" "All V2"          # all layers: primary figures only
       --followup-separate CellCyclePhase             # its own follow-up figure
       --followup-exclude-columns Proliferation_CellCycle   # primary figures only
+                                 InhibitorySubtype ExcitatorySubtype   # NeuronLineage only
+      --opposite-from "Wang T1" "Lattke T1" "Wang T2+3"    # opposite/: their significant results in our data
       --output-dir results/additional_analyses/gsea_heatmap_followup)
 [[ ${#COLUMNS[@]}    -gt 0 ]] && ARGS+=(--columns "${COLUMNS[@]}")
 # ARGS+=(--sig-q 0.05 --sig-nes 1.5)
