@@ -103,6 +103,43 @@ def create_gmt_file(gmt_folder: Path, gene_list_file: str, make: bool = True) ->
     return gmt_out
 
 
+def create_translated_gmt(config, metadata_dir: Path) -> Path:
+    """GMT of the gene list with every gene under the name the GES data uses
+    (gene_symbols.translate: HGNC approved / previous / alias symbols, e.g.
+    AARS1 -> AARS, CPAP -> CENPJ, H1-4 -> HIST1H1E). Written to the run's
+    metadata folder (each run its own: the names depend on the GES data), with
+    gene_symbol_translation.csv saying how each gene was matched."""
+    from gene_symbols import summary, translate
+    from enrichment_columns import column_ges_folder
+
+    folders = [Path(config["ges_results_folder"])] + [
+        Path(column_ges_folder(spec, config["ges_results_folder"]))
+        for spec in (config.get("column_conditions_for_gsea") or {}).values()]
+    universe = set()
+    for folder in dict.fromkeys(folders):
+        for f in sorted((folder / "data").glob("ges_spec_*.csv")):
+            if f.stat().st_size:
+                universe |= set(pd.read_csv(f, usecols=["gene"])["gene"].astype(str))
+
+    gl = Path(config["gene_list_path"])
+    df = pd.read_csv(gl)
+    col = "gene" if "gene" in df.columns else df.columns[0]
+    genes = df[col].dropna().astype(str).str.strip().tolist()
+    if not genes:
+        raise ValueError(f"Gene list is empty: {gl}")
+    names, report = translate(genes, universe)
+    report.to_csv(metadata_dir / "gene_symbol_translation.csv", index=False)
+    print(f"🔤 Gene symbols ({len(universe):,} genes in the GES data): {summary(report)}")
+    if not names:
+        raise ValueError(f"None of the genes of {gl} are in the GES data")
+
+    gmt_out = metadata_dir / (gl.stem + ".gmt")
+    with open(gmt_out, "w") as f:
+        f.write(f"{gl.stem}\tDescription\t" + "\t".join(names) + "\n")
+    print(f"📄 GMT: {gmt_out} ({len(names)} of {len(genes)} genes in the GES data)")
+    return gmt_out
+
+
 # =============================================================
 # STEP B — GSEA enrichment run (NO PLOTTING)
 # =============================================================
@@ -275,10 +312,15 @@ def run_gene_list_pipeline(config_path: str):
             yaml.safe_dump(_plain(config), fh, sort_keys=False)
 
         # ---------- Step A: GMT ----------
-        gmt_file = create_gmt_file(
-            gmt_folder=config["gmt_folder"],
-            gene_list_file=config['gene_list_path']
-        )
+        # translate_gene_symbols (default true): the list's genes under the GES
+        # data's names, GMT in the run's metadata; false: the list as is, in gmt_folder
+        if config.get("translate_gene_symbols", True):
+            gmt_file = create_translated_gmt(config, metadata_dir)
+        else:
+            gmt_file = create_gmt_file(
+                gmt_folder=config["gmt_folder"],
+                gene_list_file=config['gene_list_path']
+            )
 
         # ---------- Step B: GSEA ----------
         gsea_out = run_gsea_enrichment(config, gmt_file, enr_results_dir, fig_dir)

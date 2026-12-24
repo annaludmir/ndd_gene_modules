@@ -28,12 +28,15 @@ genes by how much they look like them.
    fitted on all genes.
 
 2. predict: genes (--genes, one list) and / or gene list files (--gene-file,
-   each its own list) -> per gene and model, its out-of-fold score and
-   percentile among all genes (every gene of the GES data was in the training,
-   so it is scored by the fold model that did not see it). Per list (2 or more
-   genes found): its mean percentile (also for its known leading genes and the
-   others apart) vs. random gene sets of the same size (permutation p-value),
-   and the number in the top 5%; all_lists_summary.csv for all lists.
+   each its own list). Genes are first named as in the GES data (gene_symbols.py:
+   HGNC previous / alias symbols, e.g. AARS1 -> AARS, CPAP -> CENPJ). Per gene and
+   model: its out-of-fold score and percentile among all genes (every gene of
+   the GES data was in the training, so it is scored by the fold model that did
+   not see it). Per list (2 or more genes found): its mean percentile (also for
+   its known leading genes and the others apart) vs. random gene sets of the
+   same size (permutation p-values; p_higher: more like the leading genes than
+   random sets, p_lower: less), and the number in the top 5%;
+   all_lists_summary.csv for all lists.
 
 Usage:
   python modules/leading_gene_classifier.py train \\
@@ -93,6 +96,7 @@ from sklearn.preprocessing import StandardScaler
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gsea_heatmap import stem                          # noqa: E402
 from gsea_heatmap_followup import load_scoped          # noqa: E402
+from gene_symbols import summary as symbol_summary, translate  # noqa: E402
 
 FEATURES = ["ges_score", "mean_expression_target", "per_expressed_target", "per_expressed_other"]
 FILL_ZERO = ["mean_expression_target", "per_expressed_target", "per_expressed_other"]
@@ -337,17 +341,19 @@ def train(args):
 def score_list(b, genes, name, od, args):
     """Score one gene list; returns its summary rows (one per model) or []."""
     X, cv_scores = b["features"], b["cv_scores"]
-    upper = {g.upper(): g for g in X.index}
-    hit = {g: upper.get(g.upper()) for g in genes}
+    # under the GES data's names (HGNC approved / previous / alias symbols)
+    _, tr = translate(genes, X.index)
+    hit = {g: (u or None) for g, u in zip(tr["gene"], tr["symbol_used"])}
+    genes = list(tr["gene"])
     found = [g for g in genes if hit[g]]
-    print(f"\n=== {name}: {len(found)} of {len(genes)} genes in the GES data"
-          + (f"; not found: {[g for g in genes if not hit[g]]}" if len(found) < len(genes) else ""))
+    print(f"\n=== {name}: {len(found)} of {len(genes)} genes in the GES data ({symbol_summary(tr)})")
 
     # Every gene of the GES data was in the training (a non-leading gene as a
     # negative), so each gets its out-of-fold score: from a model that did not see it.
     rows = []
     for g in genes:
-        r = {"gene": g, "in_ges_data": bool(hit[g]), "known_leading_gene": hit[g] in b["leading"]}
+        r = {"gene": g, "symbol_in_data": hit[g] or "", "in_ges_data": bool(hit[g]),
+             "known_leading_gene": hit[g] in b["leading"]}
         if hit[g]:
             for key in b["models"]:
                 r[f"{key}_score"] = cv_scores.at[hit[g], f"{key}_score"]
@@ -355,7 +361,8 @@ def score_list(b, genes, name, od, args):
         rows.append(r)
     res = pd.DataFrame(rows)
     res.to_csv(od / f"{name}_genes.csv", index=False)
-    show = ["gene", "known_leading_gene"] + [c for c in res.columns if c.endswith("_percentile")]
+    show = ["gene", "symbol_in_data", "known_leading_gene"] + [
+        c for c in res.columns if c.endswith("_percentile")]
     if len(found) <= 50:
         print("Percentile among all genes (100 = most like the leading genes):")
         print(res[res["in_ges_data"]][show].to_string(index=False, float_format="%.1f"))
@@ -377,7 +384,9 @@ def score_list(b, genes, name, od, args):
                         "mean_percentile_known_leading": inr.loc[known, f"{key}_percentile"].mean(),
                         "mean_percentile_other": inr.loc[~known, f"{key}_percentile"].mean(),
                         "random_mean_percentile": null.mean(),
-                        "p_value": (1 + (null >= obs).sum()) / (1 + args.permutations),
+                        # higher: more like the leading genes than random sets; lower: less
+                        "p_higher": (1 + (null >= obs).sum()) / (1 + args.permutations),
+                        "p_lower": (1 + (null <= obs).sum()) / (1 + args.permutations),
                         f"n_in_top_{int(TOP * 100)}pct":
                             int((inr[f"{key}_percentile"] >= 100 * (1 - TOP)).sum()),
                         f"expected_in_top_{int(TOP * 100)}pct": n * TOP})
@@ -412,10 +421,13 @@ def predict(args):
     if len(summary) > 1:
         s = pd.DataFrame(summary)
         s.to_csv(od / "all_lists_summary.csv", index=False)
-        print("\n=== All lists, mean percentile (p-value vs. random gene sets):")
-        print(s.pivot(index="gene_list", columns="model", values="mean_percentile")
-              .round(1).to_string())
-        print(s.pivot(index="gene_list", columns="model", values="p_value").to_string(float_format="%.3g"))
+        print("\n=== All lists vs. random gene sets of the same size (random: 50)")
+        for v, t in [("mean_percentile", "Mean percentile"),
+                     ("p_higher", "p, higher than random (like the leading genes)"),
+                     ("p_lower", "p, lower than random (unlike them)")]:
+            print(f"\n{t}:")
+            print(s.pivot(index="gene_list", columns="model", values=v)
+                  .to_string(float_format="%.1f" if v == "mean_percentile" else "%.3g"))
     print(f"\nSaved to {od}")
 
 
