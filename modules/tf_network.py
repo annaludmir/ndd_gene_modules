@@ -246,7 +246,7 @@ def _ensure_gene_symbols(adata: sc.AnnData) -> sc.AnnData:
     )
 
     # Strategy A: a var column already holds symbols
-    for col in ("gene_symbol", "gene_symbols", "Gene", "gene", "name", "names"):
+    for col in ("gene_symbol", "gene_symbols", "Gene", "gene", "feature_name", "name", "names"):
         if col in adata.var.columns:
             symbols = adata.var[col].astype(str).tolist()
             if any(s and not looks_like_ensembl(s) for s in symbols):

@@ -503,6 +503,12 @@ def task_motif_enrichment(
     genome_name   = cfg["atac"].get("genome", "hg38")
     top_peaks_pct = float(task_cfg.get("top_peaks_pct", 0.10))
     cell_type_col = cfg["atac"]["cell_type_col"]
+    if isinstance(cell_types, str) and cell_types.strip().lower() == "all":
+        # every cell type with at least MIN_CELLS_PER_GROUP cells, largest first
+        counts = adata.obs[cell_type_col].astype(str).value_counts()
+        cell_types = [c for c, n in counts.items() if n >= MIN_CELLS_PER_GROUP]
+        print(f"  cell_types: all -> {len(cell_types)} with >= {MIN_CELLS_PER_GROUP} cells "
+              f"(left out: {[c for c, n in counts.items() if n < MIN_CELLS_PER_GROUP]})")
 
     if not cell_types:
         print("  [skip] no cell_types listed in motif_enrichment.cell_types")

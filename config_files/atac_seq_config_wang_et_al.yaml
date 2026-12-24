@@ -1,0 +1,104 @@
+# Wang et al. developing neocortex ATAC. Fill the TODOs from the inspection job
+# (sbatch running_scripts/python_inspect_atac_h5ad.sh <atac.h5ad> [fragments]).
+dataset_name: "atac_wang_et_al"
+ndd_gene_modules_folder_root: "/miridan-data/annaludmir/ndd_gene_modules/"
+output_folder: "results/atac_analysis/"
+
+# ── ATAC inputs ───────────────────────────────────────────────────────────────
+atac:
+  h5ad_path: "TODO"         # the Wang ATAC h5ad (cells x peaks)
+  fragment_file: null       # TODO if there is one (not needed by tasks 1-3)
+
+  # obs column with cell-type labels (TODO: from the inspection's obs list)
+  cell_type_col: "TODO"
+
+  # Task 2 compares groups of this column: Wang is cortex only, so instead of
+  # regions, ages / trimesters (TODO: the age or trimester column)
+  region_col: "TODO"
+
+  genome: "hg38"
+
+  # Optional: path to a GTF for TSS positions. If omitted, snapatac2's built-in
+  # gene annotations are used.
+  gtf_path: null
+
+  # Optional: explicit peak coordinate columns in adata.var. Only needed if
+  # the parser can't auto-detect them. First-run log will list adata.var
+  # columns and print a helpful diagnostic if it can't find coordinates.
+  # Example (uncomment + adjust names to match your h5ad):
+  # peak_columns:
+  #   chrom: "chr"
+  #   start: "start"
+  #   end:   "end"
+
+# ── TF network integration ────────────────────────────────────────────────────
+tf_network:
+  # built by: sbatch running_scripts/python_tf_network.sh --config config_files/tf_network_wang_et_al_config.yaml
+  cache_dir: "results/tf_network/all_genes_networks/wang_et_al_dataset_prenatal_ccp"
+  min_confidence: "high"   # high | medium | low
+  top_n_tfs: 142            # only the top-N TFs by number of targets
+
+# ── Task 1: TF motif enrichment per cell type ────────────────────────────────
+motif_enrichment:
+  enabled: true
+  cell_types: "all"        # every cell type with >= 50 cells; or a list
+    
+  motif_source: "cis_bp"   # "cis_bp" (default) or "jaspar"
+  top_peaks_pct: 0.10      # top 10% most-accessible peaks per cell type
+
+# ── Task 2: target-gene promoter accessibility across regions ────────────────
+promoter:
+  enabled: true
+  tss_window: 2000         # ± bp around TSS
+  region_pairs:            # TODO: values of region_col, e.g. trimesters
+    - ["first trimester", "second trimester"]
+    - ["second trimester", "third trimester"]
+
+  # All-groups heatmap (mirrors Task 1's layout): rows = ages / trimesters, cols = top-N
+  # target genes, values = mean promoter accessibility. Ordered so region-
+  # specific patterns cluster into diagonal blocks.
+  all_regions_heatmap: true
+  heatmap_regions: null              # null = every region in region_col
+  # heatmap_exclude_regions: ["Brain", "Head"]
+  heatmap_top_n_genes: 50            # too many columns get unreadable
+  heatmap_gene_ranking: "variance"   # variance | range | max
+
+# ── Task 3: motif -> target validation ────────────────────────────────────────
+motif_target_validation:
+  enabled: true
+  promoter_window: 2000
+  motif_pval_cutoff: 1.0e-4   # threshold for the set-level enrichment (Task 3)
+
+  # Per-pair MOODS scan (Task 3b). Writes motif_target_pair_scores.csv with
+  # one row per (TF, target) — best motif score plus a flag for whether the
+  # hit falls inside an accessible ATAC peak.
+  per_pair_scoring: true
+  moods_pvalue_cutoff: 1.0e-4
+
+  # Optional: same per-pair scan, but per-cell-type. Writes one CSV per cell
+  # type under 3_motif_target_validation/per_cell_type/ where "accessible" means
+  # "peak is in the top X% most-accessible peaks in that cell type". The MOODS
+  # sequence scan runs once and is reused for every cell type — cheap add-on.
+  per_cell_type_scoring: true
+  # "all" → every cell type in cell_type_col (incl. "unknown"; types with
+  # < 50 cells are still dropped); null → reuse motif_enrichment.cell_types.
+  per_cell_type_cell_types: "all"
+  per_cell_type_top_peaks_pct: 0.10    # top 10% most-accessible peaks per CT
+
+  # Same idea, but slicing cells by cell-cycle phase instead. Writes one CSV per
+  # phase under 3_motif_target_validation/per_cell_cycle/ plus a
+  # motif_target_pair_scores_cross_phase_diff.csv. Needs the phase column that
+  # cell_cycle_annotation.py writes.
+  # needs a CellCyclePhase column in the ATAC obs (copied from the RNA if multiome,
+  # or from cell_cycle_annotation.py --modality atac): off until there is one
+  per_cell_cycle_scoring: false
+  per_cell_cycle_col: "CellCyclePhase"
+  per_cell_cycle_phases: null          # null → every phase present, in cycle order
+  per_cell_cycle_top_peaks_pct: 0.10
+
+  # Phase alone pools every cell type together, and cell type is by far the
+  # larger source of variation in accessibility — so "top peaks in S-phase
+  # cells" partly reports which cell types happen to be cycling. Enabling this
+  # additionally scores each (cell type, phase) combination, which is the
+  # comparison that isolates the cycle. Costs one more slice per combination.
+  per_cell_cycle_within_cell_type: false
