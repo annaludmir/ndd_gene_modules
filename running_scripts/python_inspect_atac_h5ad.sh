@@ -18,6 +18,7 @@
 #
 #   sbatch running_scripts/python_inspect_atac_h5ad.sh                  # the fragments below
 #   ATAC_H5AD=<atac.h5ad> sbatch running_scripts/python_inspect_atac_h5ad.sh   # an ATAC h5ad too
+#   RNA_H5AD=<rna.h5ad> FRAGMENTS=<f.tsv.bgz> sbatch ...                      # other files
 
 set -euo pipefail
 
@@ -26,7 +27,7 @@ cd /miridan-data/annaludmir/ndd_gene_modules
 
 ATAC_H5AD="${ATAC_H5AD:-}"            # optional: a cells x peaks h5ad
 FRAGMENTS="${FRAGMENTS:-/miridan-storage/annaludmir/wang-et-al-atac-seq/46b43994-2af5-4359-bf75-3314a0d3a7a5-fragment.tsv.bgz}"
-RNA_H5AD="data/datasets/processed/wang_et_al_dataset_prenatal_ccp.h5ad"
+RNA_H5AD="${RNA_H5AD:-data/datasets/processed/wang_et_al_dataset_prenatal_ccp.h5ad}"
 
 ARGS=(--rna "$RNA_H5AD")
 if [[ -n "$ATAC_H5AD" ]]; then ARGS+=(--atac "$ATAC_H5AD"); fi
