@@ -50,6 +50,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
+from matplotlib.textpath import TextPath
 
 CMAP = LinearSegmentedColormap.from_list("nes", ["#3a54a4", "#ffffff", "#c3272b"])
 CELL = 0.38          # inches per cell
@@ -116,7 +117,34 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
     width = x
     nrow = len(rows)
 
-    fig, ax = plt.subplots(figsize=((width + 9) * CELL + 2.5, max(nrow, 6) * CELL + 2.4))
+    # legend above the heatmap, laid out first: its rows set the figure height
+    legend = [(f"NES > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, "**"),
+              ("FDR < 0.01", BIG, "#9a9a9a", 0.6, "**"),
+              ("FDR < 0.05", BIG, "#9a9a9a", 0.6, "*"),
+              ("FDR \u2265 0.05", SMALL, "#9a9a9a", 0.6, "")]
+    LFS, BOX, GAP = 8.5, 0.75, 0.7                   # font, legend square, gap (cells)
+    tw = lambda t, fs: TextPath((0, 0), t, size=fs).get_extents().width / 72 / CELL
+    items = [("bar", 3.0 + 0.3 + tw("NES", 9))] + [
+        (it, BOX + 0.25 + tw(it[0], LFS)) for it in legend]
+    limit = max(width, 10.0)                          # wrap to another legend row beyond this
+    lrows, cur, cw = [], [], 0.0
+    for it, w in items:
+        if cur and cw + GAP + w > limit:
+            lrows.append(cur)
+            cur, cw = [], 0.0
+        cw += (GAP if cur else 0) + w
+        cur.append((it, w))
+    lrows.append(cur)
+    ROW_H = 1.25
+    top = -(len(lrows) * ROW_H + 0.5)                 # y of the legend's top (rows go down)
+
+    # fixed axes box: 1 data unit = CELL inches (margins are cropped by bbox_inches="tight")
+    xr = max(width, max(sum(w for _, w in r) + GAP * (len(r) - 1) for r in lrows)) + 0.2
+    yr = nrow + 0.05 - top
+    L, R, B, T = 5.0, 1.0, 4.5, 1.2
+    fw, fh = xr * CELL + L + R, yr * CELL + B + T
+    fig = plt.figure(figsize=(fw, fh))
+    ax = fig.add_axes([L / fw, B / fh, xr * CELL / fw, yr * CELL / fh])
     norm = Normalize(-vmax, vmax)
     for r, (lst, _) in enumerate(rows):
         for (g, sub, conds), gx in zip(groups, xs):
@@ -147,34 +175,40 @@ def plot(df: pd.DataFrame, rows: list[tuple[str, str]],
                     ax.text(cx + 0.97, r + 0.03, "†", ha="right", va="top", fontsize=7,
                             color="#444")
 
-    # legend to the right of the heatmap, in data units (1 = one cell)
-    lx = width + 1.0
-    ax.text(lx, -0.1, "NES", fontsize=9, va="bottom")
-    nseg = 40
-    for k in range(nseg):
-        v = -vmax + (k + 0.5) * 2 * vmax / nseg
-        ax.add_patch(Rectangle((lx + k * 3 / nseg, 0.0), 3 / nseg, 0.45,
-                               fc=CMAP(norm(v)), ec="none", clip_on=False))
-    ax.add_patch(Rectangle((lx, 0.0), 3, 0.45, fill=False, ec="#9a9a9a", lw=0.6, clip_on=False))
-    for v, t in ((-vmax, f"{-vmax:g}"), (0, "0"), (vmax, f"{vmax:g}")):
-        ax.text(lx + 1.5 + 1.5 * v / vmax, 0.55, t, ha="center", va="top", fontsize=8)
-    legend = [(f"NES > {nes_cutoff:g} & FDR < 0.01", BIG, "black", 1.6, "**"),
-              ("FDR < 0.01", BIG, "#9a9a9a", 0.6, "**"),
-              ("FDR < 0.05", BIG, "#9a9a9a", 0.6, "*"),
-              ("FDR \u2265 0.05", SMALL, "#9a9a9a", 0.6, "")]
-    for k, (txt, side, ec, lw, star) in enumerate(legend):
-        y = 1.6 + k * 1.1
-        off = (1 - side) / 2
-        ax.add_patch(Rectangle((lx, y), 1, 1, fill=False, ec="#9a9a9a", lw=0.6, clip_on=False))
-        ax.add_patch(Rectangle((lx + off, y + off), side, side, fc="#c8c8c8", ec=ec, lw=lw,
-                               clip_on=False))
-        if star:
-            ax.text(lx + 0.5, y + 0.62, star, ha="center", va="center",
-                    fontsize=11 if star == "*" else 9)
-        ax.text(lx + 1.3, y + 0.5, txt, va="center", fontsize=8.5)
+    # legend rows: the NES colour bar, then the square sizes
+    for k, row in enumerate(lrows):
+        yc = top + 0.5 + k * ROW_H + 0.4               # centre line of this legend row
+        x = 0.0
+        for it, w in row:
+            if it == "bar":
+                ax.text(x, yc, "NES", fontsize=9, va="center", ha="left")
+                bx = x + tw("NES", 9) + 0.3
+                nseg = 40
+                for j in range(nseg):
+                    v = -vmax + (j + 0.5) * 2 * vmax / nseg
+                    ax.add_patch(Rectangle((bx + j * 3 / nseg, yc - 0.35), 3 / nseg, 0.4,
+                                           fc=CMAP(norm(v)), ec="none", clip_on=False))
+                ax.add_patch(Rectangle((bx, yc - 0.35), 3, 0.4, fill=False, ec="#9a9a9a",
+                                       lw=0.6, clip_on=False))
+                for v, t in ((-vmax, f"{-vmax:g}"), (0, "0"), (vmax, f"{vmax:g}")):
+                    ax.text(bx + 1.5 + 1.5 * v / vmax, yc + 0.12, t, ha="center", va="top",
+                            fontsize=7.5)
+            else:
+                txt, side, ec, lw, star = it
+                y0 = yc - BOX / 2
+                off = BOX * (1 - side) / 2
+                ax.add_patch(Rectangle((x, y0), BOX, BOX, fill=False, ec="#9a9a9a", lw=0.6,
+                                       clip_on=False))
+                ax.add_patch(Rectangle((x + off, y0 + off), BOX * side, BOX * side,
+                                       fc="#c8c8c8", ec=ec, lw=lw, clip_on=False))
+                if star:
+                    ax.text(x + BOX / 2, y0 + BOX * 0.62, star, ha="center", va="center",
+                            fontsize=10 if star == "*" else 8)
+                ax.text(x + BOX + 0.25, yc, txt, va="center", fontsize=LFS)
+            x += w + GAP
 
-    ax.set_xlim(-0.1, width + 0.1)
-    ax.set_ylim(nrow + 0.05, -0.05)
+    ax.set_xlim(-0.1, xr - 0.1)
+    ax.set_ylim(nrow + 0.05, top)
     ax.set_aspect("equal")
     ax.set_yticks([r + 0.5 for r in range(nrow)], [lab for _, lab in rows], fontsize=9)
     ticks = [c + 0.5 for gx in xs for c in gx]
