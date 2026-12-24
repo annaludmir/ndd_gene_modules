@@ -59,6 +59,8 @@ def main():
     ap.add_argument("--atac", default=None)
     ap.add_argument("--rna", default=None)
     ap.add_argument("--fragments", default=None)
+    ap.add_argument("--rna-sample-col", default="Sample_ID",
+                    help="RNA obs column of the sample, to pair with the fragment prefixes")
     ap.add_argument("--fragment-lines", type=int, default=20_000_000,
                     help="fragments read for the barcode check (the file is sorted by position)")
     args = ap.parse_args()
@@ -130,6 +132,45 @@ def inspect_fragments(args, r):
         real = bc[bc >= 20].index
         match_report(real if len(real) else bc.index,
                      r, f"Fragment barcodes with >= 20 fragments so far ({len(real):,})")
+        if args.rna_sample_col in r.obs.columns:
+            pair_samples(real if len(real) else bc.index, r, args.rna_sample_col)
+
+
+WHITELIST = 736_320          # 10x multiome ATAC barcodes: the chance of a 16-mer match
+
+
+def pair_samples(frag_barcodes, r, sample_col):
+    """Same nuclei under other sample names? Per RNA sample, the fragment sample
+    prefix holding most of its 16-mers. By chance a prefix holds about
+    (its barcodes / WHITELIST) of them; the same library holds nearly all."""
+    fb = pd.Series(frag_barcodes)
+    f = pd.DataFrame({"prefix": fb.str.extract(r"^(.*)_[ACGT]{16}", expand=False),
+                      "core": fb.str.extract(r"([ACGT]{16})", expand=False)}).dropna()
+    rn = pd.Series(r.obs_names.astype(str))
+    rr = pd.DataFrame({"sample": r.obs[sample_col].astype(str).to_numpy(),
+                       "core": rn.str.extract(r"([ACGT]{16})", expand=False).to_numpy()}).dropna()
+    if f.empty or rr.empty:
+        print("\n(sample pairing: no sample_16-mer barcodes to pair)")
+        return
+    fsets = {p: set(g["core"]) for p, g in f.groupby("prefix")}
+    rows = []
+    for smp, g in rr.groupby("sample"):
+        cores = set(g["core"])
+        share = {p: len(cores & s) / len(cores) for p, s in fsets.items()}
+        ranked = sorted(share.items(), key=lambda x: -x[1])
+        best, second = ranked[0], (ranked[1] if len(ranked) > 1 else ("", 0.0))
+        rows.append({"rna_sample": smp, "rna_cells": len(cores), "best_prefix": best[0],
+                     "share_found": best[1], "chance": len(fsets[best[0]]) / WHITELIST,
+                     "second_prefix": second[0], "second_share": second[1]})
+    t = pd.DataFrame(rows).sort_values("share_found", ascending=False)
+    print(f"\nPairing samples (RNA '{sample_col}' vs fragment prefixes): the share of an RNA "
+          "sample's barcodes (16-mer) among one prefix's, vs chance:")
+    print(t.to_string(index=False, float_format=lambda x: f"{x:.1%}"))
+    good = t[t["share_found"] > 0.5]
+    print(f"  -> {len(good)} of {len(t)} RNA samples have a fragment prefix holding > 50% of their "
+          "barcodes" + (": the same nuclei, renamed; the fragments of those prefixes can be "
+                        "matched to the RNA cells as <prefix>_<16-mer>." if len(good) else
+                        ": no sample pairs; the fragments are other nuclei."))
 
 
 def inspect_atac(args, r):
