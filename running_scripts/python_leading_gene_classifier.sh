@@ -33,8 +33,8 @@ D=results/enrichment_results
 GENE_LIST="microcephaly_genes"
 # V3 only. path[::scope]: ::Cortex / ::Cell Phase keep those runs of a folder script's summary
 SUMMARIES=(
-  "$D/batch_summary_20261223_final_genes_to_run_on.csv::Cortex"
-  "$D/batch_summary_20261223_final_genes_to_run_on.csv::Cell Phase"
+  "$D/batch_summary_20261224_final_genes_to_run_on.csv::Cortex"
+  "$D/batch_summary_20261224_final_genes_to_run_on.csv::Cell Phase"
 )
 CONDITIONS=("CellCyclePhase: S" "CellCyclePhase: G2M" "CellClass: Neuronal IPC")
 OUT="results/additional_analyses/leading_gene_classifier/$GENE_LIST"
