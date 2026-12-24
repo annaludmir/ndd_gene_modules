@@ -9,7 +9,11 @@ then score other genes by how much they look like them.
    of column: conditions (e.g. CellCyclePhase: S, CellCyclePhase: G2M,
    CellClass: Neuronal IPC) of one or more batch summaries, merged into one
    list; or (--positives list, with --gene-list-file) every gene of the list,
-   named as in the GES data. Every other gene in the GES files is a negative.
+   named as in the GES data; or (--positives list_minus_leading) the list's genes
+   that are not leading genes, with the leading genes left out of the training
+   altogether (as negatives they would teach "not proliferating"): they are not
+   in the metrics or top candidates, and get the mean score of the fold models
+   (none of which saw them). Every other gene in the GES files is a negative.
    The features and the no_defining set (below) are the same either way, so
    the two can be compared (3.).
    Each gene is described by its profile in every GES file of the runs' GES
@@ -283,18 +287,26 @@ def train(args):
         .sort_values("gene").to_csv(out / "leading_genes.csv", index=False)
     print(f"  {X.shape[0]:,} genes x {X.shape[1]} features; {len(set(lead) & set(X.index))} "
           f"leading genes" + (f"; not in the GES data: {absent}" if absent else ""))
-    if args.positives == "list":
+    excluded = set()           # genes in no class: not trained on, scored by every fold model
+    if args.positives in ("list", "list_minus_leading"):
         # every gene of the list, named as in the GES data
         if not args.gene_list_file:
-            raise SystemExit("--positives list needs --gene-list-file")
+            raise SystemExit(f"--positives {args.positives} needs --gene-list-file")
         d = pd.read_csv(args.gene_list_file)
         col = "gene" if "gene" in d.columns else d.columns[0]
         names, tr = translate(d[col].dropna().astype(str).tolist(), X.index)
         pos = set(names)
         tr.assign(leading_in=tr["symbol_used"].map(lambda g: "; ".join(lead.get(g, [])))) \
             .to_csv(out / "positives.csv", index=False)
-        print(f"  positives: every {args.gene_list} gene in the GES data: {len(pos)} of {len(tr)} "
+        print(f"  {args.gene_list} genes in the GES data: {len(pos)} of {len(tr)} "
               f"({symbol_summary(tr)}); {len(pos & set(lead))} of them leading genes")
+        if args.positives == "list_minus_leading":
+            # the leading genes are neither positives nor negatives: as negatives they
+            # would teach the model "not proliferating" instead of what the rest share
+            excluded = set(lead) & set(X.index)
+            pos -= excluded
+            print(f"  positives: the {len(pos)} non-leading {args.gene_list} genes; the "
+                  f"{len(excluded)} leading genes left out of the training (scored only)")
     else:
         pos = set(lead) & set(X.index)
         pd.DataFrame({"gene": sorted(pos)}).assign(
@@ -302,7 +314,9 @@ def train(args):
             .to_csv(out / "positives.csv", index=False)
         print(f"  positives: the {len(pos)} leading genes")
     y = pd.Series(X.index.isin(list(pos)), index=X.index).astype(int)
-    print(f"  {int(y.sum())} positives ({100 * y.mean():.2f}% of the genes)")
+    inc = ~X.index.isin(list(excluded))                 # the genes trained and assessed on
+    print(f"  {int(y.sum())} positives ({100 * y[inc].mean():.2f}% of the {int(inc.sum()):,} "
+          f"genes trained on)")
     if y.sum() < args.folds:
         raise SystemExit(f"only {int(y.sum())} positives: too few for {args.folds}-fold CV")
     X.to_csv(out / "features.csv.gz")
@@ -316,6 +330,9 @@ def train(args):
     metrics, per_repeat, scores, final = [], [], pd.DataFrame(index=X.index), {}
     scores["positive"] = y
     scores["leading_gene"] = X.index.isin(list(lead)).astype(int)
+    scores["excluded"] = (~inc).astype(int)
+    Xi, yi = X[inc], y[inc]
+    Xe = X[~inc]
     fig, axes = plt.subplots(1, 2, figsize=(11, 5))
     for fs, cols in sets.items():
         imp = {}
@@ -323,32 +340,36 @@ def train(args):
             oofs, reps = [], []
             for r in range(args.repeats):
                 cv = StratifiedKFold(n_splits=args.folds, shuffle=True, random_state=args.seed + r)
+                oi, oe = np.zeros(len(Xi)), np.zeros(len(Xe))
+                for tr, te in cv.split(Xi, yi):
+                    m = make_models(args.seed + r)[name].fit(Xi.iloc[tr][cols], yi.iloc[tr])
+                    oi[te] = m.predict_proba(Xi.iloc[te][cols])[:, 1]
+                    if len(Xe):                         # left-out genes: no fold model saw them
+                        oe += m.predict_proba(Xe[cols])[:, 1] / args.folds
                 o = np.zeros(len(X))
-                for tr, te in cv.split(X, y):
-                    m = make_models(args.seed + r)[name].fit(X.iloc[tr][cols], y.iloc[tr])
-                    o[te] = m.predict_proba(X.iloc[te][cols])[:, 1]
+                o[inc], o[~inc] = oi, oe
                 oofs.append(o)
-                reps.append({"feature_set": fs, "model": name, "repeat": r + 1} | cv_metrics(y, o))
+                reps.append({"feature_set": fs, "model": name, "repeat": r + 1} | cv_metrics(yi, oi))
             per_repeat += reps
             # each gene's score: the mean of its out-of-fold scores (never from a model that saw it)
             oof = np.mean(oofs, axis=0)
             key = f"{fs}_{name}"
             rp = pd.DataFrame(reps)
             row = {"feature_set": fs, "model": name, "n_features": len(cols),
-                   "n_genes": len(X), "n_positives": int(y.sum()), "repeats": args.repeats}
-            for k in cv_metrics(y, oofs[0]):            # mean (and SD) over the repeats
+                   "n_genes": int(inc.sum()), "n_positives": int(y.sum()), "repeats": args.repeats}
+            for k in cv_metrics(yi, oofs[0][inc]):      # mean (and SD) over the repeats
                 row[k] = rp[k].mean()
                 if args.repeats > 1 and k != "baseline_precision":
                     row[f"{k}_sd"] = rp[k].std()
             metrics.append(row)
             scores[f"{key}_score"] = oof
             scores[f"{key}_percentile"] = percentile(oof, oof)
-            fpr, tpr, _ = roc_curve(y, oof)
-            prec, rec, _ = precision_recall_curve(y, oof)
+            fpr, tpr, _ = roc_curve(yi, oof[inc])
+            prec, rec, _ = precision_recall_curve(yi, oof[inc])
             lab = f"{fs} / {name} (AUC {row['roc_auc']:.2f}, AP {row['average_precision']:.2f})"
             axes[0].plot(fpr, tpr, label=lab)
             axes[1].plot(rec, prec, label=lab)
-            m = make_models(args.seed)[name].fit(X[cols], y)
+            m = make_models(args.seed)[name].fit(Xi[cols], yi)
             final[key] = {"model": m, "columns": cols}
             imp[name] = importance(m, cols)
         t = pd.DataFrame(imp)
@@ -362,12 +383,14 @@ def train(args):
             print(f"  {v:+.3f}  {f}")
     axes[0].plot([0, 1], [0, 1], "k:", lw=0.8)
     axes[0].set(xlabel="False positive rate", ylabel="True positive rate", title="ROC (out-of-fold)")
-    axes[1].axhline(y.mean(), color="k", ls=":", lw=0.8, label=f"baseline {y.mean():.3f}")
+    axes[1].axhline(yi.mean(), color="k", ls=":", lw=0.8, label=f"baseline {yi.mean():.3f}")
     axes[1].set(xlabel="Recall", ylabel="Precision", title="Precision-recall (out-of-fold)")
     for a in axes:
         a.legend(fontsize=7, loc="lower right" if a is axes[0] else "upper right")
-    what = (f"all {args.gene_list} genes" if args.positives == "list" else
-            f"{args.gene_list} leading genes in {', '.join(f'{t}: {c}' for t, c in conds)}")
+    what = {"list": f"all {args.gene_list} genes",
+            "list_minus_leading": f"the non-leading {args.gene_list} genes (leading genes left out)",
+            }.get(args.positives,
+                  f"{args.gene_list} leading genes in {', '.join(f'{t}: {c}' for t, c in conds)}")
     fig.suptitle(f"Positives: {what}", fontsize=10)
     fig.tight_layout()
     fig.savefig(out / "cv_curves.png", dpi=200)
@@ -380,7 +403,8 @@ def train(args):
     scores.to_csv(out / "cv_scores.csv.gz")
     # the genes most like the positives that are not positives (out-of-fold)
     pcols = [c for c in scores.columns if c.endswith("_percentile")]
-    cand = scores[scores["positive"] == 0][pcols].assign(mean_percentile=lambda d: d.mean(axis=1))
+    cand = scores[(scores["positive"] == 0) & (scores["excluded"] == 0)][pcols] \
+        .assign(mean_percentile=lambda d: d.mean(axis=1))
     cand = cand.sort_values("mean_percentile", ascending=False).head(args.top_candidates)
     cand.round(2).to_csv(out / "top_candidates.csv")
     print(f"\nTop non-positive genes (mean percentile of the 4 models; all {len(cand)} in "
@@ -573,9 +597,11 @@ def main():
     t.add_argument("--batch-summaries", nargs="+", required=True, help="path[::scope]")
     t.add_argument("--gene-list", required=True, help="gene list file name, e.g. microcephaly_genes")
     t.add_argument("--conditions", nargs="+", required=True, help="'Column: Condition'")
-    t.add_argument("--positives", choices=["leading", "list"], default="leading",
+    t.add_argument("--positives", choices=["leading", "list", "list_minus_leading"],
+                   default="leading",
                    help="leading: the leading genes in --conditions; list: every gene of the "
-                        "list (--gene-list-file). Same features either way.")
+                        "list (--gene-list-file); list_minus_leading: the list's non-leading "
+                        "genes, the leading genes left out of the training. Same features.")
     t.add_argument("--gene-list-file", default=None,
                    help="the gene list CSV ('gene' column, else the first), for --positives list")
     t.add_argument("--ges-folders", nargs="+", default=[],

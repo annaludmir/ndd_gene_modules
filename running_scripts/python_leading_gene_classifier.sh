@@ -12,16 +12,19 @@
 #SBATCH --qos=public
 #SBATCH --exclude=compute-0-201
 
-# Leading gene classifier (modules/leading_gene_classifier.py), two ways:
-#   leading/    positives = the leading genes of GENE_LIST in CONDITIONS
-#   full_list/  positives = every gene of GENE_LIST
+# Leading gene classifier (modules/leading_gene_classifier.py), three ways:
+#   leading/      positives = the leading genes of GENE_LIST in CONDITIONS
+#   full_list/    positives = every gene of GENE_LIST
+#   non_leading/  positives = GENE_LIST's other genes; its leading genes left out
+#                 of the training (scored only)
 # Same features (GES profiles; with / without the CONDITIONS' GES files),
 # logistic regression and random forest, 5-fold CV. Each also writes
 # top_candidates.csv (non-positive genes most like the positives).
 # Then each scores PREDICT_LISTS (names under GENE_LIST_DIR), PREDICT_FILES and
-# PREDICT_GENES, and compare/ sets the two side by side.
+# PREDICT_GENES, and compare_<A>_vs_<B>/ sets two side by side.
 #
 #   sbatch running_scripts/python_leading_gene_classifier.sh                       # train + predict + compare
+#   MODES=non_leading sbatch running_scripts/python_leading_gene_classifier.sh     # only that one (+ compares)
 #   sbatch --export=ALL,TRAIN=0 running_scripts/python_leading_gene_classifier.sh  # predict + compare only
 #     (uses the models trained before; edit the PREDICT_* lists below first)
 
@@ -44,6 +47,9 @@ REPEATS=10
 BASE="results/additional_analyses/leading_gene_classifier/$GENE_LIST"
 
 TRAIN="${TRAIN:-1}"        # 0: predict + compare only, with the models already in $BASE
+MODES="${MODES:-leading full_list non_leading}"     # which classifiers to train / predict
+# pairs compared (each where both are trained)
+COMPARE=("leading full_list" "leading non_leading" "full_list non_leading")
 
 GENE_LIST_DIR="data/genes/final_genes_to_run_on"
 PREDICT_LISTS=(microcephaly_genes autism_strong ASD_HC NDD_Fu SCZ_GWAS AD_GWAS PD)
@@ -70,14 +76,19 @@ for name in "${PREDICT_LISTS[@]}"; do
   fi
 done
 
-for MODE in leading full_list; do
+for MODE in $MODES; do
   OUT="$BASE/$MODE"
   echo
   echo "################ $MODE ################"
   if [[ "$TRAIN" != "0" ]]; then
     T=(train --batch-summaries "${SUMMARIES[@]}" --gene-list "$GENE_LIST"
        --conditions "${CONDITIONS[@]}" --repeats "$REPEATS" --output-dir "$OUT")
-    if [[ "$MODE" == "full_list" ]]; then T+=(--positives list --gene-list-file "$GENE_LIST_FILE"); fi
+    case "$MODE" in
+      leading)     ;;
+      full_list)   T+=(--positives list --gene-list-file "$GENE_LIST_FILE") ;;
+      non_leading) T+=(--positives list_minus_leading --gene-list-file "$GENE_LIST_FILE") ;;
+      *) echo "Error: unknown mode $MODE"; exit 1 ;;
+    esac
     "${PY[@]}" "${T[@]}"
   elif [[ ! -f "$OUT/model.joblib" ]]; then
     echo "Error: TRAIN=0 but no trained model in $OUT"; exit 1
@@ -91,7 +102,12 @@ for MODE in leading full_list; do
   fi
 done
 
-echo
-echo "################ leading vs full_list ################"
-"${PY[@]}" compare --model-dirs "$BASE/leading" "$BASE/full_list" --names leading full_list \
-  --output-dir "$BASE/compare"
+for pair in "${COMPARE[@]}"; do
+  read -r A B <<< "$pair"
+  if [[ -f "$BASE/$A/model.joblib" && -f "$BASE/$B/model.joblib" ]]; then
+    echo
+    echo "################ $A vs $B ################"
+    "${PY[@]}" compare --model-dirs "$BASE/$A" "$BASE/$B" --names "$A" "$B" \
+      --output-dir "$BASE/compare_${A}_vs_${B}"
+  fi
+done
