@@ -16,9 +16,13 @@
 # 1. train: the leading genes of GENE_LIST in CONDITIONS (one merged list) vs. all
 #    other genes, described by their GES profiles; with / without the defining
 #    conditions' GES files, logistic regression and random forest, 5-fold CV.
-# 2. predict (optional): PREDICT_GENES and / or PREDICT_FILES scored by it.
+#    Also top_candidates.csv: the non-leading genes most like the leading genes.
+# 2. predict: PREDICT_LISTS (gene list names, found under GENE_LIST_DIR, each
+#    scored as its own list), PREDICT_FILES (any CSVs) and PREDICT_GENES (one list).
 #
-#   sbatch running_scripts/python_leading_gene_classifier.sh
+#   sbatch running_scripts/python_leading_gene_classifier.sh                       # train + predict
+#   sbatch --export=ALL,TRAIN=0 running_scripts/python_leading_gene_classifier.sh  # predict only
+#     (uses the model trained before; edit the PREDICT_* lists below first)
 
 set -euo pipefail
 
@@ -35,15 +39,34 @@ SUMMARIES=(
 CONDITIONS=("CellCyclePhase: S" "CellCyclePhase: G2M" "CellClass: Neuronal IPC")
 OUT="results/additional_analyses/leading_gene_classifier/$GENE_LIST"
 
-# Genes to score after training (empty: training only)
-PREDICT_GENES=()
-PREDICT_FILES=()          # CSVs with a 'gene' column (else the first column)
-PREDICT_NAME="predict"
+TRAIN="${TRAIN:-1}"        # 0: predict only, with the model already in $OUT
+
+# Gene lists to score: names (file name without .csv) under GENE_LIST_DIR,
+# subfolders included; each its own list. GENE_LIST itself: its non-leading
+# genes vs. its leading ones.
+GENE_LIST_DIR="data/genes/final_genes_to_run_on"
+PREDICT_LISTS=(microcephaly_genes autism_strong ASD_HC NDD_Fu SCZ_GWAS AD_GWAS PD)
+PREDICT_FILES=()          # other CSVs, with a 'gene' column (else the first column)
+PREDICT_GENES=()          # single genes, scored as one list named PREDICT_NAME
+PREDICT_NAME="genes"
 
 PY=(mamba run -p /miridan-data/annaludmir/conda-envs/jupyter-scanpy_new python -u modules/leading_gene_classifier.py)
 
-"${PY[@]}" train --batch-summaries "${SUMMARIES[@]}" --gene-list "$GENE_LIST" \
-  --conditions "${CONDITIONS[@]}" --output-dir "$OUT"
+if [[ "$TRAIN" != "0" ]]; then
+  "${PY[@]}" train --batch-summaries "${SUMMARIES[@]}" --gene-list "$GENE_LIST" \
+    --conditions "${CONDITIONS[@]}" --output-dir "$OUT"
+elif [[ ! -f "$OUT/model.joblib" ]]; then
+  echo "Error: TRAIN=0 but no trained model in $OUT"; exit 1
+fi
+
+for name in "${PREDICT_LISTS[@]}"; do
+  f="$(find "$GENE_LIST_DIR" -type f -name "$name.csv" | sort | head -1)"
+  if [[ -n "$f" ]]; then
+    PREDICT_FILES+=("$f")
+  else
+    echo "[warning] gene list $name not found under $GENE_LIST_DIR, skipped"
+  fi
+done
 
 if [[ ${#PREDICT_GENES[@]} -gt 0 || ${#PREDICT_FILES[@]} -gt 0 ]]; then
   P=(predict --model-dir "$OUT" --name "$PREDICT_NAME")

@@ -27,11 +27,13 @@ genes by how much they look like them.
    precision vs. the share of positives, share of positives in the top 5%), then
    fitted on all genes.
 
-2. predict: a gene or a list of genes -> per gene and model, the score and its
-   percentile among all genes (out-of-fold scores for the training genes, so a
-   known leading gene is not scored by a model that saw it). For a list
-   (2 or more genes found): its mean percentile vs. random gene sets of the same
-   size (permutation p-value), and the number in the top 5%.
+2. predict: genes (--genes, one list) and / or gene list files (--gene-file,
+   each its own list) -> per gene and model, its out-of-fold score and
+   percentile among all genes (every gene of the GES data was in the training,
+   so it is scored by the fold model that did not see it). Per list (2 or more
+   genes found): its mean percentile (also for its known leading genes and the
+   others apart) vs. random gene sets of the same size (permutation p-value),
+   and the number in the top 5%; all_lists_summary.csv for all lists.
 
 Usage:
   python modules/leading_gene_classifier.py train \\
@@ -57,10 +59,13 @@ Outputs (train, --output-dir):
   features.csv.gz          the gene x feature matrix
   cv_metrics.csv           per feature set and model
   cv_scores.csv.gz         out-of-fold score and percentile of every gene
+  top_candidates.csv       the --top-candidates (200) non-leading genes most like
+                           the leading genes (mean percentile of the 4 models)
   top_features_<set>.csv   logistic regression coefficients / forest importances
   cv_curves.png            ROC and precision-recall curves
   model.joblib             everything predict needs
-Outputs (predict, --model-dir/predictions/): <name>_genes.csv, <name>_summary.csv
+Outputs (predict, --model-dir/predictions/): <name>_genes.csv, <name>_summary.csv,
+all_lists_summary.csv
 """
 
 try:
@@ -312,6 +317,13 @@ def train(args):
     met.to_csv(out / "cv_metrics.csv", index=False)
     scores.index.name = "gene"
     scores.to_csv(out / "cv_scores.csv.gz")
+    # the genes most like the leading genes that are not leading genes (out-of-fold)
+    pcols = [c for c in scores.columns if c.endswith("_percentile")]
+    cand = scores[scores["leading_gene"] == 0][pcols].assign(mean_percentile=lambda d: d.mean(axis=1))
+    cand = cand.sort_values("mean_percentile", ascending=False).head(args.top_candidates)
+    cand.round(2).to_csv(out / "top_candidates.csv")
+    print(f"\nTop non-leading genes (mean percentile of the 4 models; all {len(cand)} in "
+          f"top_candidates.csv):\n  " + ", ".join(cand.index[:40]))
     print("\nCross-validation:")
     print(met.drop(columns=["n_genes", "n_leading"]).to_string(index=False, float_format="%.3f"))
     joblib.dump({"gene_list": args.gene_list, "conditions": conds, "features": X,
@@ -322,67 +334,88 @@ def train(args):
 
 # --------------------------------------------------------------------------- predict
 
-def predict(args):
-    md = Path(args.model_dir)
-    b = joblib.load(md / "model.joblib")
+def score_list(b, genes, name, od, args):
+    """Score one gene list; returns its summary rows (one per model) or []."""
     X, cv_scores = b["features"], b["cv_scores"]
-    genes = list(args.genes or [])
-    for f in args.gene_file or []:
-        d = pd.read_csv(f)
-        col = "gene" if "gene" in d.columns else d.columns[0]
-        genes += d[col].dropna().astype(str).str.strip().tolist()
-    genes = list(dict.fromkeys(genes))
-    if not genes:
-        raise SystemExit("give --genes and/or --gene-file")
     upper = {g.upper(): g for g in X.index}
     hit = {g: upper.get(g.upper()) for g in genes}
     found = [g for g in genes if hit[g]]
-    print(f"{b['gene_list']} classifier: {len(found)} of {len(genes)} genes in the GES data"
+    print(f"\n=== {name}: {len(found)} of {len(genes)} genes in the GES data"
           + (f"; not found: {[g for g in genes if not hit[g]]}" if len(found) < len(genes) else ""))
 
+    # Every gene of the GES data was in the training (a non-leading gene as a
+    # negative), so each gets its out-of-fold score: from a model that did not see it.
     rows = []
     for g in genes:
         r = {"gene": g, "in_ges_data": bool(hit[g]), "known_leading_gene": hit[g] in b["leading"]}
         if hit[g]:
-            for key, m in b["models"].items():
-                ref = cv_scores[f"{key}_score"].to_numpy()
-                if hit[g] in cv_scores.index and r["known_leading_gene"]:
-                    s = cv_scores.at[hit[g], f"{key}_score"]          # out-of-fold
-                else:
-                    s = m["model"].predict_proba(X.loc[[hit[g]], m["columns"]])[0, 1]
-                r[f"{key}_score"] = s
-                r[f"{key}_percentile"] = percentile(np.array([s]), ref)[0]
+            for key in b["models"]:
+                r[f"{key}_score"] = cv_scores.at[hit[g], f"{key}_score"]
+                r[f"{key}_percentile"] = cv_scores.at[hit[g], f"{key}_percentile"]
         rows.append(r)
     res = pd.DataFrame(rows)
+    res.to_csv(od / f"{name}_genes.csv", index=False)
+    show = ["gene", "known_leading_gene"] + [c for c in res.columns if c.endswith("_percentile")]
+    if len(found) <= 50:
+        print("Percentile among all genes (100 = most like the leading genes):")
+        print(res[res["in_ges_data"]][show].to_string(index=False, float_format="%.1f"))
+    if len(found) < 2:
+        return []
 
-    name = args.name or (genes[0] if len(genes) == 1 else "gene_list")
+    rng = np.random.default_rng(args.seed)
+    n, summary = len(found), []
+    inr = res[res["in_ges_data"]]
+    known = inr["known_leading_gene"]
+    for key in b["models"]:
+        pct = cv_scores[f"{key}_percentile"].to_numpy()
+        obs = inr[f"{key}_percentile"].mean()
+        null = np.array([pct[rng.choice(len(pct), n, replace=False)].mean()
+                         for _ in range(args.permutations)])
+        summary.append({"gene_list": name, "model": key, "n_genes": n,
+                        "n_known_leading": int(known.sum()),
+                        "mean_percentile": obs,
+                        "mean_percentile_known_leading": inr.loc[known, f"{key}_percentile"].mean(),
+                        "mean_percentile_other": inr.loc[~known, f"{key}_percentile"].mean(),
+                        "random_mean_percentile": null.mean(),
+                        "p_value": (1 + (null >= obs).sum()) / (1 + args.permutations),
+                        f"n_in_top_{int(TOP * 100)}pct":
+                            int((inr[f"{key}_percentile"] >= 100 * (1 - TOP)).sum()),
+                        f"expected_in_top_{int(TOP * 100)}pct": n * TOP})
+    s = pd.DataFrame(summary)
+    s.to_csv(od / f"{name}_summary.csv", index=False)
+    print(f"vs. {args.permutations:,} random gene sets of {n}:")
+    print(s.drop(columns="gene_list").to_string(index=False, float_format="%.3g"))
+    return summary
+
+
+def predict(args):
+    md = Path(args.model_dir)
+    b = joblib.load(md / "model.joblib")
     od = md / "predictions"
     od.mkdir(exist_ok=True)
-    res.to_csv(od / f"{name}_genes.csv", index=False)
-    pd.set_option("display.width", 200)
-    show = ["gene", "known_leading_gene"] + [c for c in res.columns if c.endswith("_percentile")]
-    print("\nPercentile among all genes (100 = most like the leading genes):")
-    print(res[res["in_ges_data"]][show].to_string(index=False, float_format="%.1f"))
-
-    if len(found) >= 2:
-        rng = np.random.default_rng(args.seed)
-        n, summary = len(found), []
-        for key in b["models"]:
-            pct = cv_scores[f"{key}_percentile"].to_numpy()
-            obs = res.loc[res["in_ges_data"], f"{key}_percentile"].mean()
-            null = np.array([pct[rng.choice(len(pct), n, replace=False)].mean()
-                             for _ in range(args.permutations)])
-            summary.append({"model": key, "n_genes": n, "mean_percentile": obs,
-                            "random_mean_percentile": null.mean(),
-                            "p_value": (1 + (null >= obs).sum()) / (1 + args.permutations),
-                            f"n_in_top_{int(TOP * 100)}pct":
-                                int((res[f"{key}_percentile"] >= 100 * (1 - TOP)).sum()),
-                            f"expected_in_top_{int(TOP * 100)}pct": n * TOP,
-                            "n_known_leading": int(res["known_leading_gene"].sum())})
+    pd.set_option("display.width", 250)
+    lists = []                                    # (name, genes): --genes as one list, each file as one
+    if args.genes:
+        g = list(dict.fromkeys(args.genes))
+        lists.append((args.name or (g[0] if len(g) == 1 else "genes"), g))
+    for f in args.gene_file or []:
+        d = pd.read_csv(f)
+        col = "gene" if "gene" in d.columns else d.columns[0]
+        g = list(dict.fromkeys(d[col].dropna().astype(str).str.strip()))
+        lists.append((Path(f).stem, [x for x in g if x and x not in ("nan", "None")]))
+    if not lists:
+        raise SystemExit("give --genes and/or --gene-file")
+    print(f"{b['gene_list']} classifier ({md})")
+    summary = []
+    for name, genes in lists:
+        summary += score_list(b, genes, name, od, args)
+    if len(summary) > 1:
         s = pd.DataFrame(summary)
-        s.to_csv(od / f"{name}_summary.csv", index=False)
-        print(f"\nThe list vs. {args.permutations:,} random gene sets of {n}:")
-        print(s.to_string(index=False, float_format="%.3g"))
+        s.to_csv(od / "all_lists_summary.csv", index=False)
+        print("\n=== All lists, mean percentile (p-value vs. random gene sets):")
+        print(s.pivot(index="gene_list", columns="model", values="mean_percentile")
+              .round(1).to_string())
+        print(s.pivot(index="gene_list", columns="model", values="p_value").to_string(float_format="%.3g"))
     print(f"\nSaved to {od}")
 
 
@@ -401,11 +434,14 @@ def main():
     t.add_argument("--folds", type=int, default=5)
     t.add_argument("--seed", type=int, default=6)
     t.add_argument("--output-dir", required=True)
+    t.add_argument("--top-candidates", type=int, default=200,
+                   help="non-leading genes in top_candidates.csv")
     p = sub.add_parser("predict", help="score genes with a trained classifier")
     p.add_argument("--model-dir", required=True)
     p.add_argument("--genes", nargs="+")
-    p.add_argument("--gene-file", nargs="+", help="CSV(s) with a 'gene' column (else the first)")
-    p.add_argument("--name", default=None, help="output file prefix")
+    p.add_argument("--gene-file", nargs="+",
+                   help="CSV(s) with a 'gene' column (else the first); each scored as its own list")
+    p.add_argument("--name", default=None, help="output file prefix for --genes")
     p.add_argument("--permutations", type=int, default=10000)
     p.add_argument("--seed", type=int, default=6)
     args = ap.parse_args()
