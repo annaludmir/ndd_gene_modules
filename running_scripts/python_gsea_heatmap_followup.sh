@@ -33,8 +33,8 @@ D=results/enrichment_results
 # The folder scripts' summaries hold every scope (Cortex, Cell Phase, All Layers,
 # All Layers Cell Phase): path::<scope>=Label keeps one. Entries may share a label
 # (final_genes_to_run_on and ID_SYNDD: the same runs, other gene lists).
-V3=("$D/batch_summary_20261217_final_genes_to_run_on.csv" "$D/batch_summary_20261217_ID_SYNDD.csv")
-V2=("$D/batch_summary_20261217_final_genes_to_run_on_v2.csv" "$D/batch_summary_20261217_ID_SYNDD_v2.csv")
+V3=("$D/batch_summary_20261223_final_genes_to_run_on.csv")
+V2=("$D/batch_summary_20261223_final_genes_to_run_on_v2.csv")
 scoped() {   # scoped <scope> <label> <files...>
   local scope="$1" label="$2"; shift 2
   for f in "$@"; do printf '%s\n' "$f::$scope=$label"; done
