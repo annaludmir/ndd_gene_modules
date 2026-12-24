@@ -12,13 +12,16 @@ atac_seq_config_*.yaml), and whether its cells are the RNA h5ad's (multiome):
     they are and after stripping common prefixes / suffixes (sample_, -1, #),
     and the RNA's obs columns (CellClass, Subclass, CellCyclePhase, Age ...)
     that could be copied to the ATAC cells
-  - --fragments: the first lines of the fragments file (chromosome naming,
-    barcode format)
+  - --fragments: the first lines of the fragments file, its chromosome naming
+    (chr1 or 1), and the barcodes of its first --fragment-lines lines: how many
+    of them are RNA cells (--rna), as they are and rewritten as above.
+    --atac is optional: with only fragments (e.g. a CELLxGENE multiome dataset,
+    whose h5ad is the RNA) this says whether they are the RNA's nuclei
 
 Files are opened backed (read-only, matrices not loaded).
 
 Usage:
-  python modules/inspect_atac_h5ad.py --atac atac.h5ad [--rna rna.h5ad] [--fragments f.tsv.bgz]
+  python modules/inspect_atac_h5ad.py [--atac atac.h5ad] [--rna rna.h5ad] [--fragments f.tsv.bgz]
 """
 
 import argparse
@@ -53,11 +56,83 @@ def barcode_keys(names) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
-    ap.add_argument("--atac", required=True)
+    ap.add_argument("--atac", default=None)
     ap.add_argument("--rna", default=None)
     ap.add_argument("--fragments", default=None)
+    ap.add_argument("--fragment-lines", type=int, default=20_000_000,
+                    help="fragments read for the barcode check (the file is sorted by position)")
     args = ap.parse_args()
+    if not args.atac and not args.fragments:
+        ap.error("give --atac and / or --fragments")
+    r = ad.read_h5ad(args.rna, backed="r") if args.rna else None
+    if args.atac:
+        inspect_atac(args, r)
+    if r is not None:
+        keep = [c for c in r.obs.columns if re.search(
+            r"class|type|phase|cycle|age|trimester|stage|week|pcw|region|tissue|sample|donor|individual",
+            c, re.I)]
+        show_obs(r.obs[keep], f"RNA {args.rna} (annotation-like columns)")
+    if args.fragments:
+        inspect_fragments(args, r)
 
+
+def match_report(atac_names, r, what):
+    """Share of `atac_names` among the RNA barcodes, as is and rewritten."""
+    print(f"\n{what} found among the {r.n_obs:,} RNA barcodes "
+          f"(RNA obs_names, first 3: {list(r.obs_names[:3])}):")
+    ka, kr = barcode_keys(atac_names), barcode_keys(r.obs_names)
+    best = None
+    for k in ka:
+        ra = set(kr[k]) - {""}
+        hit = np.mean([x in ra for x in ka[k]])
+        uniq = kr[k][kr[k] != ""].is_unique
+        print(f"  {k:32s} {hit:6.1%}   (RNA barcodes unique this way: {uniq})")
+        if best is None or hit > best[1]:
+            best = (k, hit)
+    if best[1] > 0.5:
+        print(f"  -> multiome likely: {best[1]:.0%} matched ({best[0]}). Cell annotations can be "
+              "copied from the RNA by barcode (check uniqueness above: the 16-mer alone "
+              "repeats across samples).")
+    else:
+        print("  -> few or no shared barcodes: probably separate cells (or another barcode format; "
+              "compare the first barcodes above).")
+
+
+def inspect_fragments(args, r):
+    op = gzip.open if args.fragments.endswith(("gz", "bgz")) else open
+    print(f"\n=== Fragments: {args.fragments}")
+    counts, chroms, n = {}, {}, 0
+    with op(args.fragments, "rt") as f:
+        for line in f:
+            if line.startswith("#"):
+                continue
+            p = line.split("\t", 4)
+            if n < 5:
+                print("  " + line.rstrip())
+            counts[p[3]] = counts.get(p[3], 0) + 1
+            chroms[p[0]] = chroms.get(p[0], 0) + 1
+            n += 1
+            if n >= args.fragment_lines:
+                break
+    print(f"\nFirst {n:,} fragments: {len(counts):,} barcodes; chromosomes reached: "
+          f"{list(chroms)[:30]}{' ...' if len(chroms) > 30 else ''}")
+    main_chr = [c for c in chroms if re.fullmatch(r"(chr)?([0-9]+|X|Y)", c)]
+    style = ("UCSC (chr1)" if any(c.startswith("chr") for c in main_chr)
+             else "Ensembl (1, no chr)" if main_chr else "not reached yet: raise --fragment-lines")
+    print(f"Chromosome naming: {style}")
+    bc = pd.Series(counts).sort_values(ascending=False)
+    print(f"Barcodes (most fragments first): {list(bc.index[:5])}")
+    samples = bc.index.str.extract(r"^(.*)_[ACGT]{16}", expand=False).dropna()
+    if len(samples):
+        print(f"Sample prefixes: {samples.nunique()} ({', '.join(samples.value_counts().index[:10])} ...)")
+    if r is not None:
+        # barcodes with >= 20 fragments so far: mostly real nuclei, not background
+        real = bc[bc >= 20].index
+        match_report(real if len(real) else bc.index,
+                     r, f"Fragment barcodes with >= 20 fragments so far ({len(real):,})")
+
+
+def inspect_atac(args, r):
     a = ad.read_h5ad(args.atac, backed="r")
     print(f"=== ATAC: {args.atac}\n{a}")
     X = a.X
@@ -80,43 +155,9 @@ def main():
     print(f"obs_names (first 5): {list(a.obs_names[:5])}")
     show_obs(a.obs, "ATAC")
 
-    if args.rna:
-        r = ad.read_h5ad(args.rna, backed="r")
-        print(f"\n=== RNA: {args.rna}\n  {r.n_obs:,} cells; obs_names (first 5): {list(r.obs_names[:5])}")
-        ka, kr = barcode_keys(a.obs_names), barcode_keys(r.obs_names)
-        print("\nATAC barcodes found among the RNA barcodes:")
-        best = None
-        for k in ka:
-            ra = set(kr[k]) - {""}
-            hit = np.mean([x in ra for x in ka[k]])
-            uniq = kr[k][kr[k] != ""].is_unique
-            print(f"  {k:32s} {hit:6.1%}   (RNA barcodes unique this way: {uniq})")
-            if best is None or hit > best[1]:
-                best = (k, hit)
-        if best[1] > 0.5:
-            print(f"  -> multiome likely: {best[1]:.0%} matched ({best[0]}). Cell annotations can be "
-                  "copied from the RNA by barcode (check uniqueness above: the 16-mer alone "
-                  "repeats across samples).")
-        else:
-            print("  -> few or no shared barcodes: probably separate cells (or another barcode format; "
-                  "compare the first barcodes above).")
-        keep = [c for c in r.obs.columns if re.search(
-            r"class|type|phase|cycle|age|trimester|stage|week|pcw|region|tissue|sample|donor|individual",
-            c, re.I)]
-        show_obs(r.obs[keep], "RNA (annotation-like columns)")
+    if r is not None:
+        match_report(a.obs_names, r, "ATAC h5ad barcodes")
 
-    if args.fragments:
-        op = gzip.open if args.fragments.endswith(("gz", "bgz")) else open
-        print(f"\n=== Fragments: {args.fragments}")
-        with op(args.fragments, "rt") as f:
-            shown = 0
-            for line in f:
-                if line.startswith("#"):
-                    continue
-                print("  " + line.rstrip())
-                shown += 1
-                if shown == 5:
-                    break
 
 
 if __name__ == "__main__":

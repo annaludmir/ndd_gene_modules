@@ -11,26 +11,25 @@
 #SBATCH --qos=public
 #SBATCH --exclude=compute-0-201
 
-# What an ATAC h5ad holds (peaks, obs columns, ...) and whether its cells are the
-# RNA h5ad's (multiome): see modules/inspect_atac_h5ad.py. Fill ATAC_H5AD (and
-# FRAGMENTS if there is one), then:
+# What the Wang ATAC data holds and whether its nuclei are the Wang RNA's
+# (multiome): see modules/inspect_atac_h5ad.py. With fragments only (CELLxGENE
+# multiome: the dataset's h5ad is the RNA), the fragment barcodes are compared
+# with the RNA cells.
 #
-#   sbatch running_scripts/python_inspect_atac_h5ad.sh
-#   (or: sbatch running_scripts/python_inspect_atac_h5ad.sh <atac.h5ad> [fragments.tsv.bgz])
+#   sbatch running_scripts/python_inspect_atac_h5ad.sh                  # the fragments below
+#   ATAC_H5AD=<atac.h5ad> sbatch running_scripts/python_inspect_atac_h5ad.sh   # an ATAC h5ad too
 
 set -euo pipefail
 
 module load mamba/mamba-1.5.8
 cd /miridan-data/annaludmir/ndd_gene_modules
 
-ATAC_H5AD="${1:-}"                    # e.g. /miridan-storage/annaludmir/atac-seq/wang_et_al_atac.h5ad
-FRAGMENTS="${2:-}"                    # optional
+ATAC_H5AD="${ATAC_H5AD:-}"            # optional: a cells x peaks h5ad
+FRAGMENTS="${FRAGMENTS:-/miridan-storage/annaludmir/wang-et-al-atac-seq/46b43994-2af5-4359-bf75-3314a0d3a7a5-fragment.tsv.bgz}"
 RNA_H5AD="data/datasets/processed/wang_et_al_dataset_prenatal_ccp.h5ad"
 
-if [[ -z "$ATAC_H5AD" ]]; then
-  echo "Usage: sbatch running_scripts/python_inspect_atac_h5ad.sh <atac.h5ad> [fragments.tsv.bgz]"; exit 1
-fi
-ARGS=(--atac "$ATAC_H5AD" --rna "$RNA_H5AD")
+ARGS=(--rna "$RNA_H5AD")
+if [[ -n "$ATAC_H5AD" ]]; then ARGS+=(--atac "$ATAC_H5AD"); fi
 if [[ -n "$FRAGMENTS" ]]; then ARGS+=(--fragments "$FRAGMENTS"); fi
 
 mamba run -p /miridan-data/annaludmir/conda-envs/jupyter-scanpy_new \
