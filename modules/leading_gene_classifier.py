@@ -45,7 +45,11 @@ then score other genes by how much they look like them.
    not see it). Per list (2 or more genes found): its mean percentile (also for
    its known leading genes and the others apart) vs. random gene sets of the
    same size (permutation p-values; p_higher: more like the leading genes than
-   random sets, p_lower: less), and the number in the top 5%;
+   random sets, p_lower: less), and the number in the top 5%; and the same vs.
+   random sets matched on expression breadth and level (--match-bins: per list
+   gene a random gene of its bin of a 10 x 10 grid of the mean % expressing and
+   mean expression over the GES files; p_higher_matched / p_lower_matched): is
+   the list more like the positives than genes as broadly and highly expressed?
    all_lists_summary.csv for all lists.
 
 3. compare: two trained classifiers (e.g. leading genes vs the full list): their
@@ -421,6 +425,18 @@ def train(args):
 
 # --------------------------------------------------------------------------- predict
 
+def expression_bins(X: pd.DataFrame, n_bins: int) -> pd.Series:
+    """Each gene's bin on a n_bins x n_bins grid of expression breadth (mean
+    per_expressed_target over the GES files) and level (mean
+    mean_expression_target), each cut at its quantiles: the matched random
+    sets draw from a list gene's bin."""
+    breadth = X[[c for c in X.columns if c.endswith(f"{SEP}per_expressed_target")]].mean(axis=1)
+    level = X[[c for c in X.columns if c.endswith(f"{SEP}mean_expression_target")]].mean(axis=1)
+    qb = pd.qcut(breadth.rank(method="first"), n_bins, labels=False)
+    ql = pd.qcut(level.rank(method="first"), n_bins, labels=False)
+    return (qb * n_bins + ql).astype(int)
+
+
 def score_list(b, genes, name, od, args):
     """Score one gene list; returns its summary rows (one per model) or []."""
     X, cv_scores = b["features"], b["cv_scores"]
@@ -457,11 +473,32 @@ def score_list(b, genes, name, od, args):
     n, summary = len(found), []
     inr = res[res["in_ges_data"]]
     known = inr["known_positive"]
+    # matched control: per list gene, a random gene of the same expression
+    # breadth x level bin (are the list's scores more than its genes being,
+    # e.g., broadly and highly expressed?)
+    if args.match_bins:
+        if "_bins" not in b:                       # once per classifier
+            b["_bins"] = expression_bins(X, args.match_bins)
+        bins = b["_bins"]
+        pos_of = {g: i for i, g in enumerate(cv_scores.index)}
+        pools = {k: np.array([pos_of[g] for g in v]) for k, v in
+                 bins.groupby(bins).groups.items()}
+        list_bins = bins.loc[[hit[g] for g in found]].value_counts()
     for key in b["models"]:
         pct = cv_scores[f"{key}_percentile"].to_numpy()
         obs = inr[f"{key}_percentile"].mean()
         null = np.array([pct[rng.choice(len(pct), n, replace=False)].mean()
                          for _ in range(args.permutations)])
+        matched = {}
+        if args.match_bins:
+            tot = np.zeros(args.permutations)
+            for k, m in list_bins.items():
+                pool = pools[k]
+                tot += pct[pool[rng.integers(0, len(pool), size=(args.permutations, m))]].sum(axis=1)
+            mnull = tot / n
+            matched = {"matched_random_mean_percentile": mnull.mean(),
+                       "p_higher_matched": (1 + (mnull >= obs).sum()) / (1 + args.permutations),
+                       "p_lower_matched": (1 + (mnull <= obs).sum()) / (1 + args.permutations)}
         summary.append({"gene_list": name, "model": key, "n_genes": n,
                         "n_known_positive": int(known.sum()),
                         "mean_percentile": obs,
@@ -473,10 +510,12 @@ def score_list(b, genes, name, od, args):
                         "p_lower": (1 + (null <= obs).sum()) / (1 + args.permutations),
                         f"n_in_top_{int(TOP * 100)}pct":
                             int((inr[f"{key}_percentile"] >= 100 * (1 - TOP)).sum()),
-                        f"expected_in_top_{int(TOP * 100)}pct": n * TOP})
+                        f"expected_in_top_{int(TOP * 100)}pct": n * TOP} | matched)
     s = pd.DataFrame(summary)
     s.to_csv(od / f"{name}_summary.csv", index=False)
-    print(f"vs. {args.permutations:,} random gene sets of {n}:")
+    print(f"vs. {args.permutations:,} random gene sets of {n}"
+          + (f" (and sets matched on expression breadth x level, {args.match_bins}x"
+             f"{args.match_bins} bins)" if args.match_bins else "") + ":")
     print(s.drop(columns="gene_list").to_string(index=False, float_format="%.3g"))
     return summary
 
@@ -509,7 +548,13 @@ def predict(args):
         print("\n=== All lists vs. random gene sets of the same size (random: 50)")
         for v, t in [("mean_percentile", "Mean percentile"),
                      ("p_higher", "p, higher than random (like the positives)"),
-                     ("p_lower", "p, lower than random (unlike them)")]:
+                     ("p_lower", "p, lower than random (unlike them)"),
+                     ("matched_random_mean_percentile",
+                      "Mean percentile of random sets matched on expression breadth x level"),
+                     ("p_higher_matched", "p, higher than the matched random sets"),
+                     ("p_lower_matched", "p, lower than the matched random sets")]:
+            if v not in s.columns:
+                continue
             print(f"\n{t}:")
             print(s.pivot(index="gene_list", columns="model", values=v)
                   .to_string(float_format="%.1f" if v == "mean_percentile" else "%.3g"))
@@ -573,13 +618,20 @@ def compare(args):
             ls[n] = pd.read_csv(f)
     if len(ls) == 2:
         keep = ["gene_list", "model", "n_genes", "n_known_positive", "mean_percentile",
-                "mean_percentile_other", "p_higher", "p_lower", f"n_in_top_{int(TOP * 100)}pct"]
+                "mean_percentile_other", "p_higher", "p_lower", f"n_in_top_{int(TOP * 100)}pct",
+                "matched_random_mean_percentile", "p_higher_matched", "p_lower_matched"]
         m = ls[A][[c for c in keep if c in ls[A]]].merge(
             ls[B][[c for c in keep if c in ls[B]]], on=["gene_list", "model"], suffixes=(f"_{A}", f"_{B}"))
         m.to_csv(out / "compare_lists.csv", index=False)
         for v, t, fmt in [("mean_percentile", "Mean percentile (random: 50)", "%.1f"),
                           ("p_higher", "p, higher than random", "%.3g"),
-                          ("p_lower", "p, lower than random", "%.3g")]:
+                          ("p_lower", "p, lower than random", "%.3g"),
+                          ("matched_random_mean_percentile",
+                           "Mean percentile of the expression-matched random sets", "%.1f"),
+                          ("p_higher_matched", "p, higher than the matched random sets", "%.3g"),
+                          ("p_lower_matched", "p, lower than the matched random sets", "%.3g")]:
+            if f"{v}_{A}" not in m.columns or f"{v}_{B}" not in m.columns:
+                continue
             print(f"\n=== Gene lists: {t}")
             w = m.set_index(["gene_list", "model"])[[f"{v}_{A}", f"{v}_{B}"]]
             w.columns = [A, B]
@@ -623,6 +675,9 @@ def main():
                    help="CSV(s) with a 'gene' column (else the first); each scored as its own list")
     p.add_argument("--name", default=None, help="output file prefix for --genes")
     p.add_argument("--permutations", type=int, default=10000)
+    p.add_argument("--match-bins", type=int, default=10,
+                   help="matched control: random sets drawn per list gene from its bin of a "
+                        "N x N grid of expression breadth and level; 0 = off")
     p.add_argument("--seed", type=int, default=6)
     c = sub.add_parser("compare", help="two trained classifiers side by side")
     c.add_argument("--model-dirs", nargs=2, required=True)
