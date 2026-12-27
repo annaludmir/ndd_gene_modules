@@ -298,12 +298,14 @@ def scatter(df, Y, X, suffix, title, n_label, path, metric="pct"):
 
 
 # ---------------------------------------------------------------- 3. vs random
-def gene_set_test(df, Y, X, n_bins, n_random, rng, title, set_label, out):
+def gene_set_test(df, Y, X, n_bins, n_random, rng, title, set_label, out, names=None, tag=""):
+    """names: group key -> label (default <Y> only / <X> only / both); tag:
+    appended to the file names (e.g. _Forebrain_vs_Midbrain)."""
     df = df.copy()
     df["bin"] = pd.qcut(df["pct_all_ds"].rank(method="first"), n_bins, labels=False)
     bins = df.groupby("bin").indices
     diff = df["diff_ds"].to_numpy()
-    names = group_names(Y, X)
+    names = names or group_names(Y, X)
     sets = [("all", f"all leading genes", df["group"].notna().to_numpy())] + [
         (g, names[g], (df["group"] == g).to_numpy()) for g in GROUP_ORDER]
     rows, draws_of = [], {}
@@ -326,7 +328,7 @@ def gene_set_test(df, Y, X, n_bins, n_random, rng, title, set_label, out):
                      f"p_more_{X}_than_random": (1 + (draws <= obs).sum()) / (n_random + 1),
                      "n_random": n_random})
     summ = pd.DataFrame(rows)
-    summ.to_csv(out / "gene_set_vs_matched_random.csv", index=False)
+    summ.to_csv(out / f"gene_set_vs_matched_random{tag}.csv", index=False)
     log("\n  Leading genes vs random detection-matched gene sets (depth-matched):\n"
         + summ.drop(columns="n_random").to_string(index=False, float_format="%.4g"))
     pct = df.groupby("bin")["diff_ds"].rank(pct=True)
@@ -335,7 +337,7 @@ def gene_set_test(df, Y, X, n_bins, n_random, rng, title, set_label, out):
         group=lambda d: d["group"].map(names),
         percentile_in_detection_bin=100 * pct[lead].to_numpy()) \
         .sort_values("diff_ds", ascending=False) \
-        .to_csv(out / "gene_set_genes_percentiles.csv", index=False)
+        .to_csv(out / f"gene_set_genes_percentiles{tag}.csv", index=False)
 
     fig, axes = plt.subplots(1, len(draws_of), figsize=(3.6 * len(draws_of), 3.8), sharey=False)
     axes = np.atleast_1d(axes)
@@ -354,7 +356,7 @@ def gene_set_test(df, Y, X, n_bins, n_random, rng, title, set_label, out):
     fig.suptitle(f"{title}: {set_label} leading genes vs {n_random:,} random sets "
                  "(depth-matched)", fontsize=11, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(out / "gene_set_vs_matched_random.png", dpi=200)
+    fig.savefig(out / f"gene_set_vs_matched_random{tag}.png", dpi=200)
     plt.close(fig)
 
 

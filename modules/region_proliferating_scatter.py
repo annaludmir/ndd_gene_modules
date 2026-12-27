@@ -28,8 +28,15 @@ Leading genes: the lead_genes of --gene-list's --column rows --condition-a /
 --condition-b of a batch summary, one scope (path::All Layers Cell Phase: the
 all-layers cell-phase runs, i.e. the same dataset as the regions).
 
+Per region pair also: are the leading genes (all, and each group) more often
+expressed in one region than random genes of the same detection level
+(depth-matched; genes binned by % expressing in the two regions, --n-bins;
+--n-random sets)? As in region_expression_fraction.py / class_expression_fraction.py.
+
 Outputs (results/additional_analyses/region_proliferating_scatter/<label>/):
-  leading_genes.csv, cell_depth_by_region.csv,
+  leading_genes.csv, cell_depth_by_region.csv / .png (genes and UMIs per cell),
+  all_genes_detection_by_region.csv  every gene: cells detecting it per region (raw, depth-matched)
+  gene_set_vs_matched_random_<A>_vs_<B>.csv / .png, gene_set_genes_percentiles_<A>_vs_<B>.csv,
   gene_stats_by_region.csv   per gene and region: n cells, % expressing (raw,
                              depth-matched), median / mean log1p CP10k
   scatter_<A>_vs_<B>.png     for each region pair
@@ -60,8 +67,9 @@ import scipy.sparse as sp
 from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from class_expression_fraction import (GROUP_COLOR, GROUP_ORDER, group_names,  # noqa: E402
-                                       leading_groups, log, style)
+from class_expression_fraction import (GROUP_COLOR, GROUP_ORDER, gene_set_test,  # noqa: E402
+                                       group_names, leading_groups, log, style)
+from region_expression_fraction import bh, detected_counts, downsample, two_proportion_p  # noqa: E402
 from gene_expression_summary import collapse_region                       # noqa: E402
 
 TARGET_SUM = 1e4
@@ -108,7 +116,9 @@ def region_stats(args, genes):
         log(f"  not in the h5ad ({len(miss)}): {', '.join(miss[:20])}")
     cols = np.array([pos[g] for g in present])
 
-    counts, totals, ngenes = [], [], []
+    # the selected cells, every gene (sparse): the matched-random test needs every
+    # gene's depth-matched detection
+    parts = []
     for lo in range(0, a.n_obs, args.chunk):
         hi = min(lo + args.chunk, a.n_obs)
         k0, k1 = np.searchsorted(rows, [lo, hi])
@@ -116,20 +126,27 @@ def region_stats(args, genes):
             continue
         r = rows[k0:k1]
         x = a.X[lo:hi]
-        x = (sp.csr_matrix(x) if not sp.issparse(x) else x.tocsr())[r - lo]
-        totals.append(np.asarray(x.sum(axis=1)).ravel())
-        ngenes.append(np.asarray((x > 0).sum(axis=1)).ravel())
-        counts.append(x[:, cols].toarray().astype(np.int64))
+        parts.append((sp.csr_matrix(x) if not sp.issparse(x) else x.tocsr())[r - lo])
     a.file.close()
-    C = np.vstack(counts)
-    tot = np.concatenate(totals)
-    depth = pd.DataFrame({"region": reg, "total_umis": tot, "n_genes_detected": np.concatenate(ngenes)})
+    Xm = sp.vstack(parts).tocsr()
+    del parts
+    tot = np.asarray(Xm.sum(axis=1)).ravel()
+    depth = pd.DataFrame({"region": reg, "total_umis": tot,
+                          "n_genes_detected": np.asarray((Xm > 0).sum(axis=1)).ravel()})
     target = args.downsample_to or int(np.quantile(tot, 0.1))
-    ok = tot >= target
-    Cd = rng.binomial(C[ok], (target / tot[ok])[:, None])   # thinned counts of the genes
+    Xd, ok = downsample(Xm, target, rng)                     # every cell thinned to `target` UMIs
     log(f"  depth-matched: thinned to {target:,} UMIs; kept "
         + ", ".join(f"{r} {int((ok & (reg == r)).sum()):,}/{int((reg == r).sum()):,}"
                     for r in args.regions))
+    # every gene: cells detecting it per region, raw and depth-matched
+    every = pd.DataFrame({"gene": sym})
+    for r in args.regions:
+        m, md = reg == r, reg[ok] == r
+        every[f"k_{r}"], every[f"n_{r}"] = detected_counts(Xm, m), int(m.sum())
+        every[f"k_ds_{r}"], every[f"n_ds_{r}"] = detected_counts(Xd, md), int(md.sum())
+    every = every.groupby("gene", as_index=False, sort=False).first()   # duplicate symbols
+    C = Xm[:, cols].toarray().astype(np.int64)
+    Cd = Xd[:, cols].toarray().astype(np.int64)
     L = np.log1p(C / np.maximum(tot, 1)[:, None] * TARGET_SUM)
     out = pd.DataFrame({"gene": present})
     for r in args.regions:
@@ -145,10 +162,32 @@ def region_stats(args, genes):
                                          for j in range(Lr.shape[1])]
         out[f"median_all_{r}"] = np.median(Lr, axis=0) if m.any() else np.nan
         out[f"mean_all_{r}"] = Lr.mean(0) if m.any() else np.nan
-    return out, depth, target
+    return out, depth, target, every
 
 
 # ---------------------------------------------------------------- plot
+REGION_COLORS = ("#c0392b", "#2c7fb8", "#7b5ea7")
+
+
+def depth_plot(depth, regions, title, out):
+    """Genes detected and UMIs per cell, per region (box plots)."""
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.4))
+    for ax, col, t in zip(axes, ["n_genes_detected", "total_umis"],
+                          ["Genes detected per cell", "UMIs per cell"]):
+        vals = [depth.loc[depth["region"] == r, col] for r in regions]
+        bp = ax.boxplot(vals, tick_labels=[f"{r}\n(n={len(v):,})" for r, v in zip(regions, vals)],
+                        showfliers=False, patch_artist=True, widths=0.55,
+                        medianprops=dict(color="black", lw=1.5))
+        for patch, c in zip(bp["boxes"], REGION_COLORS):
+            patch.set_facecolor(c), patch.set_alpha(0.6)
+        ax.set_title(t, fontsize=11, fontweight="bold")
+        style(ax)
+    fig.suptitle(f"{title}: sequencing depth per region", fontsize=12, fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(out / "cell_depth_by_region.png", dpi=200)
+    plt.close(fig)
+
+
 def panel(ax, d, xcol, ycol, A, B, what, targets, n_label, names):
     d = d.dropna(subset=[xcol, ycol]).reset_index(drop=True)
     x, y = d[xcol].to_numpy(float), d[ycol].to_numpy(float)
@@ -246,6 +285,9 @@ def main():
     p.add_argument("--target-genes", nargs="*", default=[])
     p.add_argument("--n-label", type=int, default=5, help="outlier genes labelled per panel")
     p.add_argument("--chunk", type=int, default=20000)
+    p.add_argument("--n-random", type=int, default=10000,
+                   help="random detection-matched gene sets per region pair")
+    p.add_argument("--n-bins", type=int, default=20, help="detection bins for the matching")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--output-dir", default="results/additional_analyses/region_proliferating_scatter")
     args = p.parse_args()
@@ -258,12 +300,13 @@ def main():
     groups = leading_groups(args.batch_summary, args.gene_list, args.column, ca, cb)
     groups.assign(group=groups["group"].map(names)).to_csv(out / "leading_genes.csv", index=False)
     log(f"Expression: {args.h5ad}")
-    st, depth, target = region_stats(args, groups["gene"].tolist())
+    st, depth, target, every = region_stats(args, groups["gene"].tolist())
     summ = depth.groupby("region").agg(
         n_cells=("total_umis", "size"), median_umis=("total_umis", "median"),
         median_genes=("n_genes_detected", "median")).reindex(args.regions)
     summ.to_csv(out / "cell_depth_by_region.csv")
     log("\n  Depth per cell:\n" + summ.round(1).to_string())
+    depth_plot(depth, args.regions, args.title, out)
     tab = groups.merge(st, on="gene", how="inner")
     tab.assign(group=tab["group"].map(names)).to_csv(out / "gene_stats_by_region.csv", index=False)
     missing_t = [t for t in args.target_genes if t not in set(tab["gene"])]
@@ -290,6 +333,21 @@ def main():
             f"{(tab[f'{med}_{A}'] - tab[f'{med}_{B}']).median():+.3f}, % expressing "
             f"{(tab[f'pct_{A}'] - tab[f'pct_{B}']).median():+.2f} (depth-matched "
             f"{(tab[f'pct_ds_{A}'] - tab[f'pct_ds_{B}']).median():+.2f})")
+    # leading genes vs random genes of the same detection level, per region pair
+    for A, B in itertools.combinations(args.regions, 2):
+        log(f"\n  {A} vs {B}:")
+        d = every[["gene"]].copy()
+        nA, nB = every[f"n_ds_{A}"].iloc[0], every[f"n_ds_{B}"].iloc[0]
+        kA, kB = every[f"k_ds_{A}"].to_numpy(), every[f"k_ds_{B}"].to_numpy()
+        d[f"pct_{A}_ds"], d[f"pct_{B}_ds"] = 100 * kA / max(nA, 1), 100 * kB / max(nB, 1)
+        d["diff_ds"] = d[f"pct_{A}_ds"] - d[f"pct_{B}_ds"]
+        d["pct_all_ds"] = 100 * (kA + kB) / max(nA + nB, 1)
+        d["fdr_ds"] = bh(two_proportion_p(kA, max(nA, 1), kB, max(nB, 1)))
+        d = d[d[[f"pct_{A}_ds", f"pct_{B}_ds"]].max(axis=1) > 0]
+        d = d.merge(groups[["gene", "group"]], on="gene", how="left")
+        gene_set_test(d, A, B, args.n_bins, args.n_random, np.random.default_rng(args.seed),
+                      args.title, args.gene_list, out, names=names, tag=f"_{A}_vs_{B}")
+    every.to_csv(out / "all_genes_detection_by_region.csv", index=False)
     log(f"\nOutputs: {out}")
 
 
