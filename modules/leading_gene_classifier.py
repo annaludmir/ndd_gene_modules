@@ -22,6 +22,14 @@ then score other genes by how much they look like them.
    A gene missing from a file (filtered out there) gets the file's minimum
    ges_score and 0 expression.
 
+   --feature-source h5ad: the features come straight from the expression
+   matrix instead (--h5ad, raw UMI counts in X; --chemistry v3 cells): per
+   group of each --group-columns column (e.g. CellClass, CellCyclePhase), the
+   gene's mean log1p CP10k over all the group's cells and the % of them
+   expressing it (UMI > 0). No GES statistics at all. The genes are by default
+   those of the GES data (--gene-universe ges), so the two classifiers rank the
+   same genes and compare (3.) gene for gene.
+
    Two feature sets:
      all          every GES file
      no_defining  without the files of the given conditions. Leading genes are
@@ -63,6 +71,11 @@ Usage:
     --gene-list microcephaly_genes \\
     --conditions "CellCyclePhase: S" "CellCyclePhase: G2M" "CellClass: Neuronal IPC" \\
     --output-dir results/additional_analyses/leading_gene_classifier/microcephaly_genes
+
+  # the same from the raw expression (no GES statistics)
+  python modules/leading_gene_classifier.py train ... --feature-source h5ad \\
+    --h5ad data/Cortex_EMX1_louvain3_passedQC_PostM_rev1.h5ad \\
+    --group-columns CellClass CellCyclePhase --output-dir <dir>_h5ad
 
   python modules/leading_gene_classifier.py predict \\
     --model-dir results/additional_analyses/leading_gene_classifier/microcephaly_genes \\
@@ -209,6 +222,129 @@ def build_features(folders: list[Path], known_columns: set[str]):
     return X, origin
 
 
+def ges_genes(folders: list[Path]) -> set[str]:
+    """Every gene in any ges_spec_*.csv of the folders (the GES gene universe)."""
+    genes = set()
+    for folder in folders:
+        for f in (folder / "data").glob("ges_spec_*.csv"):
+            if f.stat().st_size:
+                genes |= set(pd.read_csv(f, usecols=["gene"])["gene"].astype(str))
+    return genes
+
+
+def counts_source(a, layer: str):
+    """Where the raw UMI counts are: X, a layer or raw. 'auto': the first of X,
+    layers['counts'], raw.X whose values (first 2,000 cells) are whole numbers."""
+    import scipy.sparse as sp
+
+    def get(src):
+        if src == "X":
+            return lambda i, j: a.X[i:j]
+        if src == "raw":
+            return lambda i, j: a.raw.X[i:j]
+        return lambda i, j: a.layers[src][i:j]
+
+    def integer(src):
+        try:
+            d = sp.csr_matrix(get(src)(0, min(2000, a.n_obs))).data
+        except (KeyError, AttributeError, TypeError):
+            return False
+        return d.size > 0 and np.allclose(d, np.round(d)) and d.min() >= 0
+
+    if layer != "auto":
+        if not integer(layer):
+            print(f"  [warning] --layer {layer}: not whole numbers; treated as counts anyway")
+        return layer, get(layer)
+    for src in ("X", "counts", "raw"):
+        if integer(src):
+            return src, get(src)
+    raise SystemExit("No raw counts in the h5ad (X, layers['counts'] and raw.X are not whole "
+                     "numbers): give an h5ad with raw counts, or --layer to use one anyway")
+
+
+def build_h5ad_features(path, group_columns, chemistry, chemistry_col, sym_col,
+                        chunk, min_group_cells, layer="auto"):
+    """gene x feature matrix straight from the expression matrix (raw UMI counts
+    in X): per group of every --group-columns column, the mean log1p CP10k over
+    all its cells and the % of its cells expressing the gene (UMI > 0). Read in
+    chunks of cells (backed), so the matrix is never in memory at once. Returns
+    the matrix and feature -> (column, group)."""
+    import anndata as ad
+    import scipy.sparse as sp
+    print(f"  Loading (backed): {path}")
+    a = ad.read_h5ad(path, backed="r")
+    obs = a.obs
+    miss = [c for c in group_columns if c not in obs.columns]
+    if miss:
+        raise SystemExit(f"--group-columns not in the h5ad obs: {miss}; obs columns: {list(obs.columns)}")
+    keep = np.ones(a.n_obs, bool)
+    if chemistry:
+        keep &= (obs[chemistry_col].astype(str) == chemistry).to_numpy()
+    print(f"  {int(keep.sum()):,} of {a.n_obs:,} cells"
+          + (f" ({chemistry_col} == '{chemistry}')" if chemistry else ""))
+    # per column: each cell's group index (-1: no group)
+    groups, codes = {}, {}
+    for col in group_columns:
+        v = obs[col].astype(str).to_numpy()
+        names = [g for g in pd.unique(v[keep]) if g not in ("nan", "None", "")]
+        n = {g: int(((v == g) & keep).sum()) for g in names}
+        small = [g for g in names if n[g] < min_group_cells]
+        if small:
+            print(f"  [warning] {col}: {small} have < {min_group_cells} cells, skipped")
+        names = sorted(g for g in names if n[g] >= min_group_cells)
+        groups[col] = names
+        idx = {g: i for i, g in enumerate(names)}
+        codes[col] = np.array([idx.get(g, -1) for g in v])
+        print(f"  {col}: " + ", ".join(f"{g} {n[g]:,}" for g in names))
+    src, read = counts_source(a, layer)
+    print(f"  counts: {'X' if src == 'X' else 'raw.X' if src == 'raw' else f'layers[{src!r}]'}")
+    if src == "raw" and a.raw.n_vars != a.n_vars:
+        raise SystemExit("raw.X has other genes than X: not supported")
+    n_genes = a.n_vars
+    sums = {c: np.zeros((len(groups[c]), n_genes)) for c in group_columns}
+    dets = {c: np.zeros((len(groups[c]), n_genes)) for c in group_columns}
+    ncell = {c: np.zeros(len(groups[c])) for c in group_columns}
+    for start in range(0, a.n_obs, chunk):
+        stop = min(start + chunk, a.n_obs)
+        m = keep[start:stop]
+        if not m.any():
+            continue
+        block = sp.csr_matrix(read(start, stop))[m].astype(np.float64)
+        total = np.asarray(block.sum(axis=1)).ravel()
+        total[total == 0] = 1.0
+        L = block.copy()
+        L.data = np.log1p(L.data / np.repeat(total, np.diff(L.indptr)) * 1e4)
+        D = block.copy()
+        D.data = (D.data > 0).astype(np.float64)
+        rows = np.flatnonzero(m) + start
+        for c in group_columns:
+            k = codes[c][rows]
+            ok = k >= 0
+            G = sp.csr_matrix((np.ones(ok.sum()), (k[ok], np.flatnonzero(ok))),
+                              shape=(len(groups[c]), len(rows)))
+            sums[c] += np.asarray((G @ L).todense())
+            dets[c] += np.asarray((G @ D).todense())
+            ncell[c] += np.bincount(k[ok], minlength=len(groups[c]))
+        print(f"    {stop:,} / {a.n_obs:,} cells read", flush=True)
+    sym = (a.var[sym_col].astype(str).to_numpy() if sym_col in a.var.columns
+           else a.var_names.astype(str).to_numpy())
+    blocks, origin = {}, {}
+    for c in group_columns:
+        for i, g in enumerate(groups[c]):
+            for feat, val in (("mean_log1p_cp10k", sums[c][i] / ncell[c][i]),
+                              ("pct_expressing", 100 * dets[c][i] / ncell[c][i])):
+                name = f"{c}: {g}{SEP}{feat}"
+                blocks[name] = val
+                origin[name] = (c, g)
+    X = pd.DataFrame(blocks, index=sym)
+    # duplicate symbols: keep the most detected
+    X = X.assign(_det=X[[c for c in X.columns if c.endswith("pct_expressing")]].sum(axis=1)) \
+        .sort_values("_det", ascending=False)
+    X = X[~X.index.duplicated()].drop(columns="_det").sort_index()
+    X.index.name = "gene"
+    return X, origin
+
+
 # --------------------------------------------------------------------------- models
 
 def make_models(seed: int) -> dict:
@@ -280,11 +416,32 @@ def train(args):
     folders += [resolve(p, repo) for p in args.ges_folders]
     folders = list(dict.fromkeys(f for f in folders))
     bad = [str(f) for f in folders if not (f / "data").is_dir()]
-    if bad or not folders:
+    need_ges = args.feature_source == "ges" or args.gene_universe == "ges"
+    if need_ges and (bad or not folders):
         raise SystemExit(f"GES folders not found: {bad or '(none)'}; give them with --ges-folders")
-    print("\nFeatures:")
-    known_columns = set(df["column_condition_title"])
-    X, origin = build_features(folders, known_columns)
+    print(f"\nFeatures ({args.feature_source}):")
+    if args.feature_source == "ges":
+        known_columns = set(df["column_condition_title"])
+        X, origin = build_features(folders, known_columns)
+    else:
+        if not args.h5ad or not args.group_columns:
+            raise SystemExit("--feature-source h5ad needs --h5ad and --group-columns")
+        X, origin = build_h5ad_features(args.h5ad, args.group_columns, args.chemistry,
+                                        args.chemistry_col, args.sym_col, args.chunk,
+                                        args.min_group_cells, args.layer)
+        n0 = len(X)
+        if args.gene_universe == "ges":
+            # the same genes as the GES-based classifier, so the two compare gene for gene
+            X = X[X.index.isin(ges_genes(folders))]
+            print(f"  genes: {len(X):,} of the h5ad's {n0:,} (those in the GES data)")
+        else:
+            det = X[[c for c in X.columns if c.endswith("pct_expressing")]].max(axis=1)
+            X = X[det >= args.min_pct_expressing]
+            print(f"  genes: {len(X):,} of the h5ad's {n0:,} (>= {args.min_pct_expressing}% "
+                  f"expressing in some group)")
+        absent_c = [f"{t}: {c}" for t, c in conds if (t, c) not in set(origin.values())]
+        if absent_c:
+            print(f"  [warning] no h5ad group for {absent_c}: no_defining = all for them")
     absent = sorted(set(lead) - set(X.index))
     pd.DataFrame({"gene": list(lead), "conditions": ["; ".join(v) for v in lead.values()],
                   "in_ges_data": [g in X.index for g in lead]}) \
@@ -417,6 +574,7 @@ def train(args):
           args.repeats > 1 else "") + "):")
     print(met.drop(columns=["n_genes", "n_positives", "repeats"]).to_string(index=False, float_format="%.3f"))
     joblib.dump({"gene_list": args.gene_list, "conditions": conds, "features": X,
+                 "feature_source": args.feature_source,
                  "positives_mode": args.positives, "positives": sorted(pos),
                  "leading": sorted(lead), "models": final, "cv_scores": scores},
                 out / "model.joblib")
@@ -430,8 +588,11 @@ def expression_bins(X: pd.DataFrame, n_bins: int) -> pd.Series:
     per_expressed_target over the GES files) and level (mean
     mean_expression_target), each cut at its quantiles: the matched random
     sets draw from a list gene's bin."""
-    breadth = X[[c for c in X.columns if c.endswith(f"{SEP}per_expressed_target")]].mean(axis=1)
-    level = X[[c for c in X.columns if c.endswith(f"{SEP}mean_expression_target")]].mean(axis=1)
+    def cols(*suffixes):
+        return [c for c in X.columns if any(c.endswith(f"{SEP}{x}") for x in suffixes)]
+    # GES features (per_expressed_target / mean_expression_target) or h5ad ones
+    breadth = X[cols("per_expressed_target", "pct_expressing")].mean(axis=1)
+    level = X[cols("mean_expression_target", "mean_log1p_cp10k")].mean(axis=1)
     qb = pd.qcut(breadth.rank(method="first"), n_bins, labels=False)
     ql = pd.qcut(level.rank(method="first"), n_bins, labels=False)
     return (qb * n_bins + ql).astype(int)
@@ -660,6 +821,25 @@ def main():
                    help="more GES run folders for the features")
     t.add_argument("--only-given-ges-folders", action="store_true",
                    help="features from --ges-folders only, not the runs' own")
+    t.add_argument("--feature-source", choices=["ges", "h5ad"], default="ges",
+                   help="ges: the GES files' statistics; h5ad: the raw expression matrix, per "
+                        "group of --group-columns: mean log1p CP10k and %% expressing")
+    t.add_argument("--h5ad", default=None, help="h5ad with raw UMI counts in X (--feature-source h5ad)")
+    t.add_argument("--group-columns", nargs="+", default=[],
+                   help="obs columns whose groups make the features, e.g. CellClass CellCyclePhase")
+    t.add_argument("--chemistry", default="v3", help="keep these cells only; '' for all")
+    t.add_argument("--chemistry-col", default="Chemistry")
+    t.add_argument("--sym-col", default="Gene", help="var column of gene symbols (else var_names)")
+    t.add_argument("--layer", default="auto",
+                   help="raw counts: X, raw or a layer name; auto: the first of X, "
+                        "layers['counts'], raw.X that holds whole numbers")
+    t.add_argument("--chunk", type=int, default=20000, help="cells read at a time")
+    t.add_argument("--min-group-cells", type=int, default=50, help="smaller groups are skipped")
+    t.add_argument("--gene-universe", choices=["ges", "h5ad"], default="ges",
+                   help="h5ad features: the genes of the GES data (same genes as the GES "
+                        "classifier, default) or every h5ad gene with >= --min-pct-expressing")
+    t.add_argument("--min-pct-expressing", type=float, default=1.0,
+                   help="--gene-universe h5ad: %% of cells expressing in at least one group")
     t.add_argument("--folds", type=int, default=5)
     t.add_argument("--repeats", type=int, default=1,
                    help="repeated cross-validation: metrics as mean / SD over the repeats, each "
