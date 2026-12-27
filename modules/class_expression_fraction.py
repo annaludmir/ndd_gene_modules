@@ -21,6 +21,8 @@ classes, drawn as neuron_neuroblast_expression_scatter.py:
   3. the leading genes (all, and each group): is their mean <Y> - <X>
      depth-matched difference larger than that of random gene sets with the
      same detection levels (genes binned by overall % expressing; --n-random)?
+     The same for the median expression: log1p CP10k over the cells that
+     express the gene (raw, and in the depth-matched cells).
   4. the --n-top genes most different each way (depth-matched), leading genes
      highlighted in their group's colour.
 
@@ -33,8 +35,10 @@ Outputs (results/additional_analyses/class_expression_fraction/<label>/):
   leading_genes.csv                   gene, group, and the conditions it leads in
   cell_depth_by_class.csv / .png
   gene_fraction_by_class.csv          every gene: pct_<Y>, pct_<X>, diff, depth-matched
-                                      pct_*_ds, diff_ds, fdr_ds, group (leading genes)
+                                      pct_*_ds, diff_ds, fdr_ds, median_<Y> / _<X>
+                                      (+ _ds), median_diff(_ds), group (leading genes)
   scatter_pct_expressing_raw.png / _depth_matched.png
+  scatter_median_expression_raw.png / _depth_matched.png
   gene_set_vs_matched_random.csv / .png   all leading genes and each group
   gene_set_genes_percentiles.csv      each leading gene's percentile in its detection bin
   top_<Y>_over_<X>.csv, top_<X>_over_<Y>.csv, top_genes.png
@@ -69,6 +73,7 @@ from gsea_heatmap_followup import load_scoped          # noqa: E402
 
 DEFAULT_OUTPUT_DIR = Path("results/additional_analyses/class_expression_fraction")
 GREY = "#c9cdd3"
+TARGET_SUM = 1e4
 CLASS_COLORS = ("#2f62e0", "#2e9461")          # Y (Neuron), X (Neuroblast)
 GROUP_ORDER = ("only_x", "only_y", "both")
 GROUP_COLOR = {"only_x": "#2e9461", "only_y": "#2f62e0", "both": "#d07a2a"}
@@ -166,6 +171,22 @@ def cell_depth(Xm, labels, Y, X, title, out):
 
 
 # ---------------------------------------------------------------- 2. fractions
+def median_expressing(Xm, mask) -> np.ndarray:
+    """Per gene: median log1p CP10k over the cells in `mask` that express it
+    (UMI > 0); NaN where none does."""
+    sub = Xm[mask].astype(np.float64)
+    tot = np.asarray(sub.sum(axis=1)).ravel()
+    sub = sp.csr_matrix(sub.multiply(1.0 / np.maximum(tot, 1)[:, None]))
+    sub.data = np.log1p(sub.data * TARGET_SUM)
+    sub = sub.tocsc()
+    out = np.full(sub.shape[1], np.nan)
+    for j in range(sub.shape[1]):
+        v = sub.data[sub.indptr[j]:sub.indptr[j + 1]]
+        if v.size:
+            out[j] = np.median(v)
+    return out
+
+
 def gene_fractions(Xm, labels, sym, Y, X, target, rng) -> pd.DataFrame:
     y, x = labels == Y, labels == X
     nY, nX = int(y.sum()), int(x.sum())
@@ -183,6 +204,12 @@ def gene_fractions(Xm, labels, sym, Y, X, target, rng) -> pd.DataFrame:
     df["diff_ds"] = df[f"pct_{Y}_ds"] - df[f"pct_{X}_ds"]
     df["pct_all_ds"] = 100 * (kYd + kXd) / max(nYd + nXd, 1)
     df["fdr_ds"] = bh(two_proportion_p(kYd, max(nYd, 1), kXd, max(nXd, 1)))
+    # median expression over the expressing cells (log1p CP10k), raw and depth-matched
+    df[f"median_{Y}"], df[f"median_{X}"] = median_expressing(Xm, y), median_expressing(Xm, x)
+    df[f"median_{Y}_ds"] = median_expressing(Xd, ld == Y)
+    df[f"median_{X}_ds"] = median_expressing(Xd, ld == X)
+    df["median_diff"] = df[f"median_{Y}"] - df[f"median_{X}"]
+    df["median_diff_ds"] = df[f"median_{Y}_ds"] - df[f"median_{X}_ds"]
     return df
 
 
@@ -210,11 +237,21 @@ def label_points(ax, d, xcol, ycol, resid, n_label):
                     arrowprops=dict(arrowstyle="->", color="#b0701a", lw=0.8), zorder=5)
 
 
-def scatter(df, Y, X, suffix, title, n_label, path):
-    xcol, ycol = f"pct_{X}{suffix}", f"pct_{Y}{suffix}"
+METRICS = {"pct": ("fraction expressing (%)", "fraction expressing", "{:+.1f}"),
+           "median": ("median expression (expressing cells)", "median expression", "{:+.2f}")}
+
+
+def scatter(df, Y, X, suffix, title, n_label, path, metric="pct"):
+    xcol, ycol = f"{metric}_{X}{suffix}", f"{metric}_{Y}{suffix}"
+    axis, what, fmt = METRICS[metric]
+    df = df.dropna(subset=[xcol, ycol])
     lead = df[df["group"].notna()]
     fig, ax = plt.subplots(figsize=(7.2, 6.4))
-    lim = (-2, 102)
+    if metric == "pct":
+        lim = (-2, 102)
+    else:
+        lo, hi = min(df[xcol].min(), df[ycol].min()), max(df[xcol].max(), df[ycol].max())
+        lim = (lo - 0.04 * (hi - lo), hi + 0.04 * (hi - lo))
     ax.scatter(df[xcol], df[ycol], s=3, c=GREY, lw=0, alpha=0.6, rasterized=True, zorder=0,
                label=f"all genes (n={len(df):,})")
     ax.plot(lim, lim, ls="--", color="#5b6472", lw=1.4, label="y = x", zorder=1)
@@ -238,7 +275,7 @@ def scatter(df, Y, X, suffix, title, n_label, path):
         med = (s[ycol] - s[xcol]).median()
         ax.scatter(s[xcol], s[ycol], s=30, color=GROUP_COLOR[g], alpha=0.8, edgecolor="white",
                    lw=0.4, zorder=3,
-                   label=f"{names[g]} (n={len(s)}, median {Y} - {X} {med:+.1f})")
+                   label=f"{names[g]} (n={len(s)}, median {Y} - {X} {fmt.format(med)})")
     ax.set_xlim(lim), ax.set_ylim(lim)
     if fit is not None:
         label_points(ax, lead.reset_index(drop=True), xcol, ycol,
@@ -249,9 +286,9 @@ def scatter(df, Y, X, suffix, title, n_label, path):
                 transform=ax.transAxes, va="top", fontsize=10, fontweight="bold",
                 bbox=dict(boxstyle="round,pad=0.4", fc="white", ec="#c8cdd6"))
     ax.set_xlim(lim), ax.set_ylim(lim)
-    ax.set_xlabel(f"{X} fraction expressing (%)", fontsize=11, fontweight="bold")
-    ax.set_ylabel(f"{Y} fraction expressing (%)", fontsize=11, fontweight="bold")
-    ax.set_title(f"{title}: {Y} vs {X} (fraction expressing, "
+    ax.set_xlabel(f"{X} {axis}", fontsize=11, fontweight="bold")
+    ax.set_ylabel(f"{Y} {axis}", fontsize=11, fontweight="bold")
+    ax.set_title(f"{title}: {Y} vs {X} ({what}, "
                  + ("depth-matched)" if suffix else "raw)"), fontsize=12, fontweight="bold")
     ax.legend(loc="lower right", fontsize=7.5, frameon=True, markerscale=1.2)
     style(ax)
@@ -409,6 +446,12 @@ def main():
     for suffix, name in (("", "raw"), ("_ds", "depth_matched")):
         scatter(expressed, Y, X, suffix, title, args.n_label,
                 out / f"scatter_pct_expressing_{name}.png")
+        scatter(expressed, Y, X, suffix, title, args.n_label,
+                out / f"scatter_median_expression_{name}.png", metric="median")
+    lead = expressed[expressed["group"].notna()]
+    log(f"  Leading genes, median {Y} - {X}: % expressing {lead['diff'].median():+.2f} "
+        f"(depth-matched {lead['diff_ds'].median():+.2f}); median expression "
+        f"{lead['median_diff'].median():+.3f} (depth-matched {lead['median_diff_ds'].median():+.3f})")
     gene_set_test(expressed, Y, X, args.n_bins, args.n_random, rng, title, args.gene_list, out)
     top_genes(expressed, Y, X, args.n_top, args.min_pct, title, out)
     log(f"\nOutputs: {out}")
